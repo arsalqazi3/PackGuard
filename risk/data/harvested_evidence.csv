@@ -2304,3 +2304,5 @@ zlib,spracklen,CodeLlama_34B_Python
 9csv,spracklen,CodeLlama_34B_Python
 activeresource,spracklen,Magicoder_6B
 adbwifi,spracklen,Magicoder_6B
+stdnum,gemini,gemini-3.1-flash-lite-preview
+speech-recognition,gemini,gemini-3.1-flash-lite-preview

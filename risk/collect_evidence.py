@@ -123,13 +123,12 @@ def check_pypi_exists(name: str) -> bool:
             return True  # If PyPI is unreachable, fail-safe so we don't misclassify
 
 
-def query_gemini(prompt: str) -> str:
-    """Call Google Gemini API using REST endpoint."""
+def query_gemini(prompt: str, models: tuple[str, ...] = ("gemini-3.1-flash-lite-preview", "gemini-3.8-flash")) -> tuple[str, str]:
+    """Call Google Gemini API using REST endpoint, falling back across available models."""
     if not GEMINI_API_KEY:
         log.warning("GEMINI_API_KEY is not set.")
-        return ""
+        return "", "gemini"
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={GEMINI_API_KEY}"
     payload = {
         "contents": [{
             "parts": [{
@@ -142,18 +141,19 @@ def query_gemini(prompt: str) -> str:
         }]
     }
 
-    try:
-        with httpx.Client(timeout=30.0) as client:
-            res = client.post(url, json=payload)
-            if res.status_code == 200:
-                data = res.json()
-                return data["candidates"][0]["content"]["parts"][0]["text"]
-            else:
-                log.warning("Gemini API error %d: %s", res.status_code, res.text[:120])
-                return ""
-    except Exception as e:
-        log.warning("Gemini request failed: %s", e)
-        return ""
+    with httpx.Client(timeout=30.0) as client:
+        for model in models:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
+            try:
+                res = client.post(url, json=payload)
+                if res.status_code == 200:
+                    data = res.json()
+                    return data["candidates"][0]["content"]["parts"][0]["text"], model
+                log.warning("Gemini API error (%s) %d: %s", model, res.status_code, res.text[:120])
+            except Exception as e:
+                log.warning("Gemini request failed (%s): %s", model, e)
+
+    return "", models[0]
 
 
 def query_groq(prompt: str, model: str = "openai/gpt-oss-20b") -> str:
@@ -198,14 +198,14 @@ def collect_from_llm(provider: str, prompts: list[str]) -> list[dict]:
     hallucinated_rows = []
     held_out = get_held_out_names()
 
-    model_name = "gemini-1.5-flash" if provider == "gemini" else "gpt-oss-20b"
+    model_name = "gemini-3.1-flash-lite-preview" if provider == "gemini" else "gpt-oss-20b"
     log.info("Starting collection from provider '%s' (Model: %s) on %d prompts...", provider, model_name, len(prompts))
 
     for idx, prompt in enumerate(prompts, 1):
         log.info("[%s] Prompt %d/%d: %s...", provider.upper(), idx, len(prompts), prompt[:50])
 
         if provider == "gemini":
-            response_text = query_gemini(prompt)
+            response_text, model_name = query_gemini(prompt)
         elif provider == "groq":
             response_text = query_groq(prompt)
         else:

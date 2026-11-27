@@ -11523,5 +11523,15 @@
     "name": "adbwifi",
     "source": "spracklen",
     "model": "Magicoder_6B"
+  },
+  {
+    "name": "stdnum",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "speech-recognition",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
   }
 ]

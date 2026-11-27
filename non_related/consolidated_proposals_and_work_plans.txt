@@ -1,0 +1,386 @@
+﻿================================================================================
+PACKGUARD: CONSOLIDATED FYP PROPOSALS & WORK PLAN ARCHIVE
+================================================================================
+
+This single consolidated document contains all proposal drafts, project work
+plans, team responsibilities, and timeline documentation for PackGuard (FYP 2026-2027, FAST-NUCES).
+
+================================================================================
+PART 1: FYP-I WORK PLAN (OCTOBER 2026)
+================================================================================
+PackGuard: FYP-I Work Plan
+Who does what, and when. For the team meeting on Monday 5 October 2026.
+Team: Arslan Asad (DevOps lead), Ammar Hussain (AI/ML), M Asad Ur Rehman Bin Usman (Core Guard checks and evidence)
+1. What we must deliver in the FYP-I final
+Two layers, working end to end:
+Core Guard (installation gateway): pip sends every package request through PackGuard first. PackGuard checks the package and either lets it through to PyPI or stops it.
+AI Risk Prediction (a solid first version, not the full layer): a trained XGBoost model plus a hallucination evidence lookup, compared against a simple rule-based baseline.
+In scope for FYP-I: gateway, existence check, typosquat check, metadata signals, hallucination evidence table, rule-based baseline, XGBoost model, simple allow/warn/block thresholds, saving decisions to Postgres, evaluation numbers.
+Left for FYP-II: score calibration, live cross-model checks on every install, detailed explainability, Runtime Guard, Provenance, dashboard.
+2. How we work in parallel
+The idea is simple. We agree on a few fixed "contracts" in this meeting. After that, each person builds their own part against those contracts and uses fake data until the real parts are ready. Nobody waits for anyone else.
+Arslan builds the gateway against a fake /evaluate that always says "allow".
+Ammar trains the model on saved metadata files. He does not need the gateway.
+Asad builds and tests the checks on a plain list of package names. He does not need the gateway either.
+In weeks 6 and 7 we plug the real parts together.
+3. Contracts to agree on in this meeting
+3.1 API between the gateway and the checks
+POST /evaluate
+request:  {"name": "flask-jwt-helper", "version": null}
+response: {"decision": "allow" | "warn" | "block",
+           "score": 0.87,
+           "reasons": ["not on PyPI", "found in AI hallucination list"],
+           "signals": {"exists": false, "typosquat_of": null, ...}}
+
+3.2 Feature list for the model (draft, to finalise)
+Exists on PyPI (yes/no)
+Package age in days, number of releases, days since last release
+Number of maintainers, has a homepage/repo link, has a description
+Download count (if available)
+Name distance to the closest popular package (typosquat signal)
+Found in the hallucination evidence table (yes/no, and how many models produced it)
+Name patterns, for example length and common AI-style suffixes like -helper, -utils, -py
+3.3 Database tables (Postgres)
+packages: name, exists, metadata snapshot, last checked
+evidence: name, source (Spracklen / Gemini / Groq), number of models that produced it
+decisions: name, decision, score, reasons, time
+3.4 Repo layout
+packguard/
+  gateway/      Arslan  (FastAPI index, pip routing, decision thresholds)
+  core_guard/   Asad    (existence, typosquat, metadata, baseline, evidence)
+  risk/         Ammar   (dataset, features, XGBoost, /score)
+  db/           Arslan  (schema, migrations)
+  tests/        everyone
+  docker-compose.yml, .github/workflows/
+
+4. Work split by person
+Arslan Asad (DevOps lead): gateway and integration
+Set up the repo, branch rules and GitHub Actions CI (lint + tests on every PR)
+Docker Compose with three services: gateway, API, Postgres
+FastAPI gateway that acts as pip's package index. Setup on the dev machine: pip config set global.index-url http://localhost:8000/simple
+Forward allowed requests to PyPI. Stop blocked ones with a clear error and log the reason
+Stub /evaluate in week 1 so the gateway can be built and tested right away
+Postgres schema and saving every decision
+Simple decision logic: score thresholds for allow / warn / block
+Wire everything together in weeks 6 and 7, and set up the demo environment
+Done when: A real "pip install requests" goes through the gateway and installs, a fake name is stopped, and every decision is saved in Postgres.
+Ammar Hussain (AI/ML): risk model
+Get the Spracklen dataset ready (GitHub repo plus the Zenodo corpus)
+Build the training set: real packages (popular PyPI packages) and hallucinated names (Spracklen labels)
+Fetch and save metadata for these names so training does not depend on live calls
+Write the feature extraction code from the agreed feature list
+Split the data into train and test, with a held-out test set that nobody else touches
+Train XGBoost from scratch and evaluate it: precision, recall, F1, false positive rate
+Expose the model as a /score function or endpoint that the gateway can call
+Show the top features behind each score as simple reasons
+Done when: The model gives a score for any package name, and we have a results table comparing it with the rule-based baseline on the held-out test set.
+M Asad Ur Rehman Bin Usman: Core Guard checks and evidence
+PyPI client using the PyPI JSON API (does the package exist, and fetch its metadata)
+Typosquat check: compare the name with a list of top PyPI packages using rapidfuzz
+Metadata signals: age, releases, maintainers, links
+Rule-based baseline score from these signals (this is what the ML model is compared against)
+AI-hallucination evidence table: Spracklen hallucinated names plus our own Gemini and Groq runs on the 240-prompt stress test set
+Build the evaluation test set of package names: normal, hallucinated, and typosquat
+Unit tests for every check
+Done when: Given any package name, the checks return correct signals and a baseline score, and the evidence table is loaded into Postgres.
+5. Week by week
+Assumes the FYP-I final is around mid-December. We will adjust once the exact date is confirmed.
+6. What the final demo must show
+"pip install requests" passes through PackGuard and installs normally
+pip install of a known hallucinated name is blocked, with the reason shown
+A typosquat like "reqeusts" is warned or blocked
+Every decision is visible in the database
+A results table: rule-based baseline vs XGBoost (precision, recall, F1, false positive rate)
+7. Team rules
+Everyone works on their own branch and merges through a PR. CI must pass before merging.
+Nobody changes a contract (API, features, tables) without telling the other two first.
+Weekly check-in (15 minutes): what got merged, what is next, who is blocked.
+If someone is blocked for more than 2 days, they say so in the group right away.
+Held-out test set: the test names must not appear in the training data or in the evidence table. Otherwise the lookup simply "finds" the test names and our results look better than they really are. The jury can catch this.
+Each person writes the report section for their own part.
+8. To decide in the meeting
+Exact date of the FYP-I final (and any mid evaluation)
+Day and time for the weekly check-in
+Final version of the API response, feature list and tables
+How many top PyPI packages to use for the typosquat list (for example the top 5,000)
+Who holds the Gemini and Groq API keys, and how we share them safely (.env file, never committed to Git)
+Where the demo runs: local Docker Compose or EC2
+
+================================================================================
+PART 2: FINAL FYP PROPOSAL (18TH SEPTEMBER 2026)
+================================================================================
+PackGuard
+AI-Assisted Multi-Layer Software Supply-Chain Defense Platform
+Final Year Project Proposal
+Session FALL 2026
+Department of Computer Science
+
+Fast National University of Computer and Emerging Sciences, Karachi Campus
+
+18th September 2026
+
+Project Registration
+Table 1. FYP project group members
+1. Project Abstract
+AI coding assistants often suggest packages to install, but they can hallucinate: they generate names that do not exist in any registry. Attackers watch for this and register those exact names on PyPI, filling them with malware. This is called slopsquatting. Spracklen et al. [1] were the first to measure this problem at scale, and later work on newer models confirmed it still happens even as hallucination rates fall. This project proposes PackGuard, a security gateway that checks Python packages the moment someone tries to install them. It works through five connected layers. The Core Guard checks a package against the real PyPI registry and looks for suspicious naming patterns. The AI Risk Prediction layer scores the package using its metadata and any evidence that AI models have hallucinated that same name before. The Runtime Behavior Guard runs uncertain packages inside a sandbox and watches what they actually do. The Dependency and Provenance layer keeps a record of every package and every decision made about it. Finally, the Unified Decision Engine turns all of this evidence into one action: allow, warn, quarantine, or block. PackGuard builds on the MIT-licensed dataset from the Spracklen study [1], [11], along with recent research on hallucination detection, runtime behaviour, and supply-chain visibility. The goal is a working prototype that shows whether combining these layers actually improves package-risk decisions, compared to simpler single-signal tools, within the PyPI ecosystem.
+
+2. Introduction
+The research domain of this project is software supply-chain security, specifically the risk created by AI-assisted software development. As large language models become a standard part of the coding workflow, developers increasingly trust AI-generated installation commands without independently verifying that the suggested package actually exists. This trust creates a new and largely unaddressed attack surface.
+This domain is important because open-source package registries such as PyPI and npm allow almost anyone to register a package name with no review process. When an AI model hallucinates a package name, an attacker who identifies that name early can register it before a legitimate developer does, embedding malicious code that is then installed and executed by any developer who trusts the AI's suggestion. Because AI coding assistants are now used by a large share of professional developers, even a low hallucination rate translates into a large number of exposed installation events.
+The current situation is that this threat has only recently been characterised in the literature. Spracklen et al. [1] provided a large-scale measurement of package hallucination, and later work by Churilov [3] confirmed that although hallucination rates have fallen with newer frontier models, the threat has not disappeared and some package names are hallucinated identically across multiple models. Existing commercial and open-source tools address general supply-chain risk but are not designed specifically around this AI-hallucination installation path. Prior research has already demonstrated overlapping hallucinated package names across multiple models; PackGuard therefore treats cross-model agreement as an input signal.
+Computational and AI-driven research is directly relevant here because the attack itself originates from an AI system's behaviour, and because detecting it well requires combining several different kinds of evidence, registry status, package metadata, behavioural observation, and cross-model comparison, which are best combined using calibrated statistical and machine-learning methods rather than a single fixed rule.
+
+3. Problem Statement
+The problem this project addresses is not the absence of package-scanning software; several such tools already exist. The gap is primarily in operationalization and integration: prior research has demonstrated AI package hallucination and overlapping hallucinated names, while PackGuard turns this evidence into an installation-time security signal and combines it with package legitimacy, metadata, vulnerability, naming, and selective runtime evidence in one evaluated decision pipeline.
+Existing detectors generally focus on established malware, vulnerability, reputation, or package-risk signals. PackGuard investigates whether an AI-hallucination-specific signal can add useful evidence when combined with these existing signals and, where necessary, selective runtime behaviour. The project will evaluate the combined pipeline against simpler single-signal baselines rather than assuming in advance that the combined approach is better.
+Literature Review
+The table below summarises how PackGuard's planned capabilities compare against the closest existing tools [9], [10], [12], [13], based on each tool's own documentation and published research.
+Table 2. Comparison of PackGuard against existing package-security tools.
+4. Motivation
+The motivation behind this project is to develop a practical, evaluated defence against a documented and growing security risk introduced by AI-assisted coding. The project aims to:
+Reduce the manual effort developers currently spend verifying whether an AI-suggested package is genuine.
+Improve the reliability of AI-assisted development workflows without requiring developers to change how they work.
+Automate the detection of hallucinated, suspicious, and behaviourally malicious packages before they reach a real project.
+Provide a clear, explained risk decision for every package, rather than a black-box allow or block.
+Improve on simpler detection approaches by combining registry, metadata, vulnerability, naming, selective behavioural, and AI-hallucination evidence.
+Maintain a centralised, auditable record of every dependency decision made on a project.
+a. Aims and Objectives
+The aim of this project is to design and develop PackGuard, an AI-assisted multi-layer software supply-chain defence platform that protects AI-assisted development workflows from package hallucination, slopsquatting, and related dependency risks.
+The main objectives are:
+Develop an installation-time guard that intercepts or evaluates package installation requests before a package enters a project.
+Detect hallucinated, non-existent, suspicious, and typosquatted package names within the primary PyPI ecosystem.
+Combine package metadata, registry status, security intelligence, and an AI-hallucination signal into a single calibrated risk score.
+Develop a machine-learning risk-prediction component and evaluate it against a rule-based baseline.
+Develop a controlled runtime-analysis component that observes selected package behaviour in an isolated sandbox.
+Construct a dependency and provenance record for security investigation and audit.
+Create a unified decision engine that converts evidence from all layers into an allow, warn, quarantine, or block action.
+Evaluate PackGuard against controlled benign, hallucinated, and malicious package scenarios, reporting precision, recall, and false-positive rate.
+
+
+b. Scope of the Project
+The scope of this project focuses on the PyPI ecosystem as the primary implementation and evaluation target, with the architecture designed to allow additional registries to be added later. The system will use an installation gateway so that the development environment can be configured once and normal pip installation requests are routed through PackGuard before reaching PyPI. A CI/CD demonstration through GitHub Actions will be included after the core installation path is working. Runtime analysis will be controlled and sandboxed rather than unrestricted, and will target packages that remain uncertain after earlier analysis rather than every package.
+The project includes building an AI-hallucination lookup table from a curated prompt set, training and evaluating a machine-learning risk model, constructing a dependency and audit record, and building a decision engine and reporting dashboard. A project-level packguard.json file may define policy settings such as risk thresholds and runtime-analysis preferences; however, the JSON file is configuration and is not the interception mechanism. Full production-scale deployment, support for registries beyond the primary PyPI implementation, and unrestricted execution of arbitrary untrusted code are outside the scope of this project.
+
+5. Proposed Methodology
+The project will follow a staged, layer-by-layer methodology, so that each layer produces a working, testable component before the next layer is built on top of it:
+ Requirement and threat modelling: define the threat scenarios, attacker goals, supported ecosystems, and the security decisions PackGuard must support.
+Dataset preparation: use the MIT-licensed dataset released with Spracklen et al. [1], [11] as the primary source of confirmed hallucinated package names, supplemented by live PyPI metadata and appropriate security-intelligence sources.
+Core Guard development: implement registry verification, typosquat detection, and metadata analysis.
+AI-hallucination evidence construction: use the existing hallucination dataset and run a curated prompt set through multiple large language models where appropriate. Record package names produced by more than one model as cross-model hallucination evidence. This step operationalizes an already documented phenomenon rather than claiming to discover it.
+Risk scoring: implement an explainable risk score combining registry, metadata, security, naming, and AI-hallucination evidence. A rule-based baseline will be implemented first, followed by the selected machine-learning approach so that the added value of the learned model can be evaluated.
+Machine-learning model development: engineer features from package metadata and security evidence, define labels from controlled benign, hallucinated, and malicious package scenarios using the available research dataset and verified package/security records, and train and compare candidate models against the rule-based baseline. The final label construction and feature set will be documented and kept consistent between training and evaluation.
+Runtime analysis: build a controlled, isolated sandbox for selected uncertain packages. The sandbox will use practical containment measures such as restricted network access, execution time/resource limits, and isolated storage, and will observe network, file, and process activity. Runtime evidence will be treated as additional evidence rather than proof of maliciousness.
+Decision engine integration: combine evidence from all layers into a single allow, warn, quarantine, or block decision.
+Dependency and provenance recording: log every package, decision, and evidence trail for audit.
+Evaluation: measure detection rate, false-positive rate, and risk-ranking quality against controlled benign, hallucinated, and malicious package sets, comparing the full multi-layer system against single-layer baselines.
+
+6. System Architecture
+
+Fig. 1. PackGuard system architecture and package evaluation workflow.
+
+
+
+
+7. Individual Tasks
+The tentative individual task breakdown for the three-member team is given below.
+Table 3. Individual task breakdown by team member.
+
+Note: The team will work collaboratively where components overlap. Arslan has primary ownership of DevOps and the installation gateway; Ammar leads AI/ML and works with Arslan on integration; Asad supports the AI/ML work while taking primary ownership of the Next.js dashboard and web integration.
+
+8. Gantt Chart
+The chart below is built against the confirmed FYP-I weekly calendar (Fall 2026) for the first phase of the project, and a tentative continuation into FYP-II for the remaining layers. Bars in the same colour group that overlap in time run in parallel rather than in sequence; the dashed red lines mark the official evaluation milestones from the FYP calendar.
+
+Fig. 2. Project timeline across FYP-I and FYP-II, with official evaluation milestones.
+Work Breakdown Structure
+The diagram below decomposes the project into its seven major work packages, each broken down into the concrete tasks that make it up.
+Fig. 3. Work breakdown structure (WBS) for the PackGuard project.
+
+9. Tools and Technologies
+Table 4. Tools and technologies used in PackGuard, by layer.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+10. Expected Deliverables
+A working PackGuard prototype covering all five layers: Core Guard, AI Risk Prediction, Runtime Behavior Guard, Dependency and Provenance Visibility, and the Unified Decision Engine.
+A reusable package-security analysis service for the primary PyPI ecosystem, with a registry-agnostic interface for future adapters.
+A trained and evaluated machine-learning risk-prediction model, compared against a rule-based baseline.
+An AI-hallucination evidence table built from the existing research dataset and a curated multi-model prompt corpus.
+A controlled runtime behaviour monitoring component.
+A dependency and provenance record with a full audit trail.
+A CLI/proxy integration and a CI/CD demonstration through GitHub Actions.
+A web dashboard presenting risk scores, decisions, and dependency information.
+An experimental evaluation reporting precision, recall, and false-positive rate, comparing PackGuard's combined multi-layer approach against single-layer baselines.
+
+11. References
+[1] J. Spracklen, R. Wijewickrama, A. H. M. N. Sakib, A. Maiti, B. Viswanath, and M. Jadliwala, "We have a package for you! A comprehensive analysis of package hallucinations by code-generating LLMs," in Proc. USENIX Security Symp., 2025.
+[2] A. Krishna, E. Galinkin, L. Derczynski, and J. Martin, "Importing phantoms: Measuring LLM package hallucination vulnerabilities," in Proc. 41st Int. Conf. Machine Learning (ICML), PMLR vol. 235, 2024.
+[3] A. Churilov, "The range shrinks, the threat remains: Re-evaluating LLM package hallucinations on the 2026 frontier-model cohort," arXiv:2605.17062, 2026.
+[4] L. M. Hillah, J.-M. Richard, and R. Hasnaoui, "Bayesian-calibrated detection of hallucinated package imports in AI-assisted code," arXiv:2606.13918, 2026.
+[5] Z. Tan, K. Xiao, J. Singer, and C. Anagnostopoulos, "Operational runtime behavior mining for open-source supply chain security," arXiv:2601.06948, 2026.
+[6] L. Schmid et al., "Software supply chain smells: Lightweight analysis for secure dependency management," arXiv:2603.24282, 2026.
+[7] S. Cofano, R. Williams, T. Sharma, and M. Monperrus, "Classport: Designing runtime dependency introspection for Java," arXiv:2510.20340, 2025.
+[8] "DySec: A machine learning-based dynamic analysis framework for malicious package detection in PyPI," arXiv:2503.00324, 2025. (Author list to be confirmed directly from the source before final submission.)
+[9] Socket, Inc., "Socket Firewall documentation." [Online]. Available: https://docs.socket.dev/docs/socket-firewall-overview
+[10] Google / OpenSSF, "OSV-Scanner and OpenSSF Malicious Packages repository." [Online]. Available: https://github.com/ossf/malicious-packages
+[11] J. Spracklen et al., "PackageHallucination: Code and data for the USENIX 2025 paper," GitHub repository, 2025. [Online]. Available: https://github.com/Spracks/PackageHallucination
+[12] Phylum, Inc., "Phylum documentation." [Online]. Available: https://docs.phylum.io
+[13] 0xToxSec, "slopcheck: detect AI-hallucinated packages before you install them," GitHub repository, 2026. [Online]. Available: https://github.com/0xToxSec/slopcheck
+
+================================================================================
+PART 3: INITIAL FYP PROPOSAL DRAFT (7TH SEPTEMBER 2026)
+================================================================================
+PackGuard
+AI-Assisted Multi-Layer Software Supply-Chain Defense Platform
+Final Year Project Proposal
+Session FALL 2026
+BS in Computer Science
+Department of Computer Science
+FAST School of Computing
+FAST National University, Karachi Campus
+7th September 2026
+
+Project Registration
+Project ID (for office use): _______________
+Type of project
+☒ Traditional   ☐ Industrial   ☐ Continuing   
+Nature of project
+☐ Development   ☒ Research & Development   ☐ Research   
+Sustainable Development Goals (SDGs)
+☐ Good Health and Well-Being   ☐ Quality Education   
+☒ Industry, Innovation, and Infrastructure   ☐ Gender Equality   
+☐ Decent Work and Economic Growth   ☐ Climate Action   
+Area of specialization
+☐ Artificial Intelligence (AI)   ☐ Data Science and Analytics   
+☐ Internet of Things (IoT)   ☐ Blockchain   
+☐ Mobile App Development   ☐ Web Development   ☒ Cybersecurity   
+☐ Game Development   ☐ Natural Language Processing (NLP)   ☐ Other   
+Project Group Members
+Declaration: FYP group members have cleared all prerequisite courses for FYP-I as per their degree requirements.
+
+1. Project Abstract
+Modern software development increasingly relies on AI coding assistants that generate installation commands and dependency recommendations. These assistants can hallucinate, producing package names that do not exist in any public registry. Attackers exploit this behaviour by registering malicious packages under these hallucinated names, an attack known as slopsquatting. Research by Spracklen et al. (USENIX Security 2025) found that package hallucination rates in code-generating large language models range from 5.2% to 21.7%, and a 2026 replication on newer frontier models found the threat persists even as rates compress. This project proposes PackGuard, a multi-layer software supply-chain defense platform designed specifically to detect and prevent this class of attack. PackGuard combines five connected layers: a Core Guard that verifies package names against real registries and flags suspicious naming patterns; an AI Risk Prediction layer that produces a calibrated risk score from package metadata and a cross-model consensus check, which flags package names that multiple independent AI models hallucinate identically; a Runtime Behavior Guard that executes uncertain packages inside an isolated sandbox and observes their actual behaviour; a Dependency and Provenance layer that records every package and every decision for later audit; and a Unified Decision Engine that converts all evidence into one action, allow, warn, quarantine, or block. The project builds on the MIT-licensed dataset released with the foundational USENIX study and on recent published research on Bayesian-calibrated hallucination detection, runtime behaviour mining, and supply-chain visibility. The expected contribution is a working, evaluated prototype that shows whether combining these layers of evidence improves detection over any single layer alone, together with measured precision, recall, and false-positive results on npm and PyPI packages.
+
+2. Introduction
+The research domain of this project is software supply-chain security, specifically the risk created by AI-assisted software development. As large language models become a standard part of the coding workflow, developers increasingly trust AI-generated installation commands without independently verifying that the suggested package actually exists. This trust creates a new and largely unaddressed attack surface.
+This domain is important because open-source package registries such as PyPI and npm allow almost anyone to register a package name with no review process. When an AI model hallucinates a package name, an attacker who identifies that name early can register it before a legitimate developer does, embedding malicious code that is then installed and executed by any developer who trusts the AI's suggestion. Because AI coding assistants are now used by a large share of professional developers, even a low hallucination rate translates into a large number of exposed installation events.
+The current situation is that this threat has only recently been characterised in the literature. Spracklen et al. (2025) provided the first large-scale measurement of the phenomenon, and later work by Churilov (2026) confirmed that although hallucination rates have fallen with newer frontier models, the threat has not disappeared, and a set of package names is hallucinated identically across multiple unrelated models. Existing commercial and open-source tools address general supply-chain risk but are not designed specifically around this AI-hallucination attack path, and no published tool checks whether multiple AI models independently hallucinate the same package name.
+Computational and AI-driven research is directly relevant here because the attack itself originates from an AI system's behaviour, and because detecting it well requires combining several different kinds of evidence, registry status, package metadata, behavioural observation, and cross-model comparison, which are best combined using calibrated statistical and machine-learning methods rather than a single fixed rule.
+
+3. Problem Statement
+The problem this project addresses is not the absence of package-scanning software; several such tools already exist. The gap is methodological and applied: no existing system is designed specifically around the AI-hallucination attack path, and no published tool or study evaluates whether checking multiple AI models for shared hallucinated package names improves detection of this specific threat.
+Existing detectors emit either a binary flag or a general-purpose risk score built from established malware and vulnerability signals; none combine a calibrated hallucination-specific score with post-installation behavioural evidence and cross-model consensus into a single, evaluated decision pipeline. This leaves an application gap: developers using AI coding assistants have no purpose-built defence against a documented, real-world attack pattern, and no empirical evidence yet exists on whether a multi-signal, AI-hallucination-focused approach outperforms simpler single-signal tools.
+Comparison with Existing Tools
+The table below summarises how PackGuard's planned capabilities compare against the closest existing tools, based on each tool's own documentation and published research.
+
+4. Motivation
+The motivation behind this project is to develop a practical, evaluated defence against a documented and growing security risk introduced by AI-assisted coding. The project aims to:
+Reduce the manual effort developers currently spend verifying whether an AI-suggested package is genuine.
+Improve the reliability of AI-assisted development workflows without requiring developers to change how they work.
+Automate the detection of hallucinated, suspicious, and behaviourally malicious packages before they reach a real project.
+Provide a clear, explained risk decision for every package, rather than a black-box allow or block.
+Improve on existing single-signal detection approaches by combining registry, metadata, behavioural, and cross-model evidence.
+Maintain a centralised, auditable record of every dependency decision made on a project.
+a. Aims and Objectives
+The aim of this project is to design and develop PackGuard, an AI-assisted multi-layer software supply-chain defence platform that protects AI-assisted development workflows from package hallucination, slopsquatting, and related dependency risks.
+The main objectives are:
+Develop an installation-time guard that intercepts or evaluates package installation requests before a package enters a project.
+Detect hallucinated, non-existent, suspicious, and typosquatted package names across the npm and PyPI registries.
+Combine package metadata, registry status, and a cross-model hallucination signal into a single calibrated risk score.
+Develop a machine-learning risk-prediction component and evaluate it against a rule-based baseline.
+Develop a controlled runtime-analysis component that observes selected package behaviour in an isolated sandbox.
+Construct a dependency and provenance record for security investigation and audit.
+Create a unified decision engine that converts evidence from all layers into an allow, warn, quarantine, or block action.
+Evaluate PackGuard against controlled benign, hallucinated, and malicious package scenarios, reporting precision, recall, and false-positive rate.
+b. Scope of the Project
+The scope of this project covers the npm and PyPI ecosystems, with the architecture designed to allow additional registries to be added later. The system will be integrated through a proxy-based or CLI installation workflow, with a CI/CD demonstration through GitHub Actions. Runtime analysis will be controlled and sandboxed rather than unrestricted, and will target packages flagged as uncertain by earlier layers rather than every package.
+The project includes building a cross-model hallucination lookup table from a curated prompt set, training and evaluating a machine-learning risk model, constructing a dependency and audit record, and building a decision engine and a reporting dashboard. Full production-scale deployment, support for registries beyond npm and PyPI, and unrestricted execution of arbitrary untrusted code are outside the scope of this project.
+
+5. Proposed Methodology
+The project will follow a staged, layer-by-layer methodology, so that each layer produces a working, testable component before the next layer is built on top of it:
+1. Requirement and threat modelling: define the threat scenarios, attacker goals, supported ecosystems, and the security decisions PackGuard must support.
+2. Dataset preparation: use the MIT-licensed dataset released with Spracklen et al. (2025) as the primary source of confirmed hallucinated package names, supplemented by live PyPI and npm metadata and the OpenSSF malicious-packages database.
+3. Core Guard development: implement registry verification, typosquat detection, and metadata analysis.
+4. Cross-model consensus construction: run a curated prompt set through multiple large language models, extract suggested package names, and record names hallucinated by more than one model.
+5. Risk scoring: implement a Bayesian-calibrated score combining the registry, metadata, and cross-model channels, following the two-channel design of Hillah et al. (2026).
+6. Machine-learning model development: engineer features from package metadata and train and compare candidate models against the rule-based baseline.
+7. Runtime analysis: build an isolated sandbox environment that executes flagged packages and records network, file, and process activity.
+8. Decision engine integration: combine evidence from all layers into a single allow, warn, quarantine, or block decision.
+9. Dependency and provenance recording: log every package, decision, and evidence trail for audit.
+10. Evaluation: measure detection rate, false-positive rate, and risk-ranking quality against controlled benign, hallucinated, and malicious package sets, comparing the full multi-layer system against single-layer baselines.
+
+6. System Architecture
+The proposed system follows a layered architecture, consistent with the Layered Architecture pattern, with the following layers:
+Presentation Layer
+A web dashboard, built with Next.js, that displays risk scores, decisions, and dependency information, together with a command-line or proxy interface that developers interact with directly during package installation.
+Application Layer
+The Core Guard, Risk Engine (rule-based and machine-learning scoring, including the cross-model consensus check), Runtime Guard, and Decision Engine, each implemented as a Python service exposed through a REST API built with FastAPI.
+Data Layer
+A PostgreSQL database storing package records, risk scores, decisions, the cross-model hallucination table, and the audit trail.
+Overall Workflow
+Developer or AI coding assistant issues an install request → Installation-time interception point → Core Guard → Risk Engine (registry, metadata, and cross-model evidence combined into a calibrated score) → Decision Engine → Allow / Warn / Quarantine-to-Runtime-Guard / Block → Provenance Store → Dashboard.
+Fig. 1. PackGuard system architecture and package evaluation workflow.
+UML Component Diagram
+The figure below shows PackGuard's application-layer components and the interfaces through which they communicate, following UML component notation.
+Fig. 2. UML component diagram of PackGuard's application-layer services.
+UML Deployment Diagram
+The figure below shows the physical and execution nodes PackGuard runs on, and the communication paths between them.
+Fig. 3. UML deployment diagram of PackGuard's runtime environment.
+
+Data Flow Diagram
+The figure below shows how data moves between external entities, PackGuard's internal processes, and its data stores, using Yourdon-DeMarco notation.
+Fig. 4. Level-1 data flow diagram of the PackGuard package evaluation process.
+
+7. Individual Tasks
+The tentative individual task breakdown for the three-member team is given below.
+Note: AI/ML and Dashboard role assignments between Ammar Hussain and M Asad Ur Rehman are a starting assumption; confirm and swap if the team splits work differently.
+
+8. Gantt Chart
+The chart below is built against the confirmed FYP-I weekly calendar (Fall 2026) for the first phase of the project, and a tentative continuation into FYP-II for the remaining layers. Bars in the same colour group that overlap in time run in parallel rather than in sequence; the dashed red lines mark the official evaluation milestones from the FYP calendar.
+
+Fig. 5. Project timeline across FYP-I and FYP-II, with official evaluation milestones.
+Work Breakdown Structure
+The diagram below decomposes the project into its seven major work packages, each broken down into the concrete tasks that make it up.
+Fig. 6. Work breakdown structure (WBS) for the PackGuard project.
+
+9. Tools and Technologies
+
+10. Expected Deliverables
+A working PackGuard prototype covering all five layers: Core Guard, AI Risk Prediction, Runtime Behavior Guard, Dependency and Provenance Visibility, and the Unified Decision Engine.
+A reusable package-security analysis service for the npm and PyPI ecosystems.
+A trained and evaluated machine-learning risk-prediction model, compared against a rule-based baseline.
+A cross-model hallucination lookup table built from a curated multi-model prompt corpus.
+A controlled runtime behaviour monitoring component.
+A dependency and provenance record with a full audit trail.
+A CLI/proxy integration and a CI/CD demonstration through GitHub Actions.
+A web dashboard presenting risk scores, decisions, and dependency information.
+An experimental evaluation reporting precision, recall, and false-positive rate, comparing PackGuard's combined multi-layer approach against single-layer baselines.
+
+11. References
+[1] J. Spracklen, R. Wijewickrama, A. H. M. N. Sakib, A. Maiti, B. Viswanath, and M. Jadliwala, "We have a package for you! A comprehensive analysis of package hallucinations by code-generating LLMs," in Proc. USENIX Security Symp., 2025.
+[2] A. Krishna, E. Galinkin, L. Derczynski, and J. Martin, "Importing phantoms: Measuring LLM package hallucination vulnerabilities," in Proc. 41st Int. Conf. Machine Learning (ICML), PMLR vol. 235, 2024.
+[3] A. Churilov, "The range shrinks, the threat remains: Re-evaluating LLM package hallucinations on the 2026 frontier-model cohort," arXiv:2605.17062, 2026.
+[4] L. M. Hillah, J.-M. Richard, and R. Hasnaoui, "Bayesian-calibrated detection of hallucinated package imports in AI-assisted code," arXiv:2606.13918, 2026.
+[5] Z. Tan, K. Xiao, J. Singer, and C. Anagnostopoulos, "Operational runtime behavior mining for open-source supply chain security," arXiv:2601.06948, 2026.
+[6] L. Schmid et al., "Software supply chain smells: Lightweight analysis for secure dependency management," arXiv:2603.24282, 2026.
+[7] S. Cofano, R. Williams, T. Sharma, and M. Monperrus, "Classport: Designing runtime dependency introspection for Java," arXiv:2510.20340, 2025.
+[8] "DySec: A machine learning-based dynamic analysis framework for malicious package detection in PyPI," arXiv:2503.00324, 2025. (Author list to be confirmed directly from the source before final submission.)
+[9] Socket, Inc., "Socket Firewall documentation." [Online]. Available: https://docs.socket.dev/docs/socket-firewall-overview
+[10] Google / OpenSSF, "OSV-Scanner and OpenSSF Malicious Packages repository." [Online]. Available: https://github.com/ossf/malicious-packages
+[11] J. Spracklen et al., "PackageHallucination: Code and data for the USENIX 2025 paper," GitHub repository, 2025. [Online]. Available: https://github.com/Spracks/PackageHallucination
+
+================================================================================
+END OF CONSOLIDATED DOCUMENT
+================================================================================

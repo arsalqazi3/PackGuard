@@ -11793,5 +11793,15 @@
     "name": "java",
     "source": "groq",
     "model": "gpt-oss-20b"
+  },
+  {
+    "name": "rest-framework",
+    "source": "groq",
+    "model": "qwen3.8-27b"
+  },
+  {
+    "name": "win32com",
+    "source": "groq",
+    "model": "gpt-oss-20b"
   }
 ]

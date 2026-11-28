@@ -2358,3 +2358,5 @@ debug-toolbar,groq,qwen3.8-27b
 cv2,groq,qwen3.8-27b
 and,groq,qwen3.8-27b
 java,groq,gpt-oss-20b
+rest-framework,groq,qwen3.8-27b
+win32com,groq,gpt-oss-20b

@@ -11533,5 +11533,265 @@
     "name": "speech-recognition",
     "source": "gemini",
     "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "required-",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "commands",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "rpc-transport",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "my-service-pb2-grpc",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "my-service-pb2",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "dateutil",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "needed-",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "-future-",
+    "source": "gemini",
+    "model": "gemini-3.8-flash"
+  },
+  {
+    "name": "openstack",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "rest-framework-gis",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "rest-framework",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "aws-cdk",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "my-stack",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "bidi",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "pycrfsuite",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "notebookutils",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "forms",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "opengl",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "yaml",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "mpl-toolkits",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "libcpp",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "libc",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "objc",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "debug-toolbar",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "xctest",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "-future-",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "cv2",
+    "source": "gemini",
+    "model": "gemini-3.1-flash-lite-preview"
+  },
+  {
+    "name": "library-pb2",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "dateutil",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "functional-utils",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "openstack",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "rest-framework",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "django-filters",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "requirements-txt",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "infra-stack",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "aws-cdk",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "arabic-transliterate",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "pycrfsuite",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "opengl",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "mpl-toolkits",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "yaml",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "opentelemetry",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "scout-agent",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "flask-securityheaders",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "-future-",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "cxx-demangle",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "googleapiclient",
+    "source": "groq",
+    "model": "gpt-oss-20b"
+  },
+  {
+    "name": "from",
+    "source": "groq",
+    "model": "qwen3.8-27b"
+  },
+  {
+    "name": "debug-toolbar",
+    "source": "groq",
+    "model": "qwen3.8-27b"
+  },
+  {
+    "name": "cv2",
+    "source": "groq",
+    "model": "qwen3.8-27b"
+  },
+  {
+    "name": "and",
+    "source": "groq",
+    "model": "qwen3.8-27b"
+  },
+  {
+    "name": "java",
+    "source": "groq",
+    "model": "gpt-oss-20b"
   }
 ]

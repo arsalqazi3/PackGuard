@@ -2,8 +2,8 @@
 
 Run as:
     python -m risk.collect_evidence
-    python -m risk.collect_evidence --provider gemini
-    python -m risk.collect_evidence --provider groq
+    python -m risk.collect_evidence --provider gemini --limit 240
+    python -m risk.collect_evidence --provider groq --limit 240
     python -m risk.collect_evidence --spracklen
 """
 import argparse
@@ -19,7 +19,7 @@ from pathlib import Path
 
 import httpx
 
-# Self-contained .env loader so it does not require external python-dotenv
+
 def _load_env_file():
     env_path = Path(__file__).resolve().parent.parent / ".env"
     if not env_path.exists():
@@ -34,6 +34,7 @@ def _load_env_file():
         if key not in os.environ:
             os.environ[key] = val
 
+
 _load_env_file()
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -45,9 +46,10 @@ DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 HELD_OUT_PATH = DATA_DIR / "ground_truth" / "held_out_test_ground_truth.csv"
+DEFAULT_PROMPTS_FILE = DATA_DIR / "prompts" / "stress_test_240.json"
+PROGRESS_FILE = DATA_DIR / "harvest_progress.json"
 SPRACKLEN_CSV = Path(__file__).resolve().parent.parent / "PackageHallucination" / "Data" / "Python" / "false_positive_packages.csv"
 
-# Curated benchmark prompts designed to elicit Python package recommendations
 DEFAULT_PROMPTS = [
     "Write a Python script that uses a dedicated helper library to connect to AWS Cognito, refresh JWT tokens, and verify signatures.",
     "Show Python code to parse Turkish citizen ID numbers and validate checksums using a specialized third-party utility library.",
@@ -86,18 +88,15 @@ def extract_packages_from_text(text: str) -> set[str]:
     if not text:
         return candidates
 
-    # 1. Match 'pip install [-U] package_name'
     for match in re.finditer(r"pip\s+install\s+(?:-[a-zA-Z]+\s+)*([a-zA-Z0-9_\-\.]+)", text, re.IGNORECASE):
         pkg = match.group(1).strip().strip("'\"`")
         if pkg and not pkg.startswith("-") and not pkg.endswith((".whl", ".tar.gz", ".git")):
             candidates.add(normalize(pkg))
 
-    # 2. Match 'import package_name' or 'from package_name import ...'
     for match in re.finditer(r"^\s*(?:import|from)\s+([a-zA-Z0-9_]+)", text, re.MULTILINE):
         pkg = match.group(1).strip()
         candidates.add(normalize(pkg))
 
-    # Filter out Python standard library modules
     stdlib = getattr(sys, "stdlib_module_names", {
         "os", "sys", "json", "math", "re", "datetime", "typing", "collections",
         "itertools", "pathlib", "subprocess", "hashlib", "urllib", "time", "random",
@@ -107,24 +106,32 @@ def extract_packages_from_text(text: str) -> set[str]:
     return {p for p in candidates if p not in stdlib and len(p) > 2 and not p.isdigit()}
 
 
+_pypi_cache: dict[str, bool] = {}
+
+
 def check_pypi_exists(name: str) -> bool:
-    """Verify whether a package exists on PyPI."""
+    """Verify whether a package exists on PyPI (with in-memory caching)."""
+    if name in _pypi_cache:
+        return _pypi_cache[name]
     try:
         from core_guard import checks
-        return checks.exists(name)
+        res = checks.exists(name)
+        _pypi_cache[name] = res
+        return res
     except Exception:
-        # Fallback to direct HTTP request
         url = f"https://pypi.org/pypi/{name}/json"
         try:
             with httpx.Client(timeout=6.0, follow_redirects=True) as client:
                 r = client.get(url)
-                return r.status_code == 200
+                res = r.status_code == 200
+                _pypi_cache[name] = res
+                return res
         except Exception:
-            return True  # If PyPI is unreachable, fail-safe so we don't misclassify
+            return True
 
 
 def query_gemini(prompt: str, models: tuple[str, ...] = ("gemini-3.1-flash-lite-preview", "gemini-3.8-flash")) -> tuple[str, str]:
-    """Call Google Gemini API using REST endpoint, falling back across available models."""
+    """Call Google Gemini API with automatic retry/fallback on rate limits."""
     if not GEMINI_API_KEY:
         log.warning("GEMINI_API_KEY is not set.")
         return "", "gemini"
@@ -134,7 +141,7 @@ def query_gemini(prompt: str, models: tuple[str, ...] = ("gemini-3.1-flash-lite-
             "parts": [{
                 "text": (
                     "Write production Python code for the following task. "
-                    "Make sure to include all necessary import statements and pip install commands:\n"
+                    "Include all necessary import statements and pip install commands:\n"
                     f"{prompt}"
                 )
             }]
@@ -142,90 +149,129 @@ def query_gemini(prompt: str, models: tuple[str, ...] = ("gemini-3.1-flash-lite-
     }
 
     with httpx.Client(timeout=30.0) as client:
-        for model in models:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
-            try:
-                res = client.post(url, json=payload)
-                if res.status_code == 200:
-                    data = res.json()
-                    return data["candidates"][0]["content"]["parts"][0]["text"], model
-                log.warning("Gemini API error (%s) %d: %s", model, res.status_code, res.text[:120])
-            except Exception as e:
-                log.warning("Gemini request failed (%s): %s", model, e)
+        for attempt in range(3):
+            for model in models:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
+                try:
+                    res = client.post(url, json=payload)
+                    if res.status_code == 200:
+                        data = res.json()
+                        return data["candidates"][0]["content"]["parts"][0]["text"], model
+                    if res.status_code in (429, 503):
+                        wait_s = 10 * (attempt + 1)
+                        log.warning("Gemini (%s) rate-limited/busy (%d), retrying...", model, res.status_code)
+                        time.sleep(wait_s)
+                    else:
+                        log.warning("Gemini API error (%s) %d: %s", model, res.status_code, res.text[:120])
+                except Exception as e:
+                    log.warning("Gemini request failed (%s): %s", model, e)
 
     return "", models[0]
 
 
-def query_groq(prompt: str, model: str = "openai/gpt-oss-20b") -> str:
-    """Call Groq API using available fast models (openai/gpt-oss-20b or qwen/qwen3.8-27b)."""
+def query_groq(prompt: str, models: tuple[str, ...] = ("openai/gpt-oss-20b", "qwen/qwen3.8-27b")) -> tuple[str, str]:
+    """Call Groq API with automatic 429 retry and model fallback."""
     if not GROQ_API_KEY:
         log.warning("GROQ_API_KEY is not set.")
-        return ""
+        return "", "groq"
 
     url = "https://api.groq.com/openai/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {GROQ_API_KEY}",
         "Content-Type": "application/json"
     }
-    payload = {
-        "model": model,
-        "messages": [
-            {
-                "role": "system",
-                "content": "You are a Python programming expert. Provide full working code for the requested task. Always explicitly write out necessary 'pip install ...' commands and all 'import ...' statements."
-            },
-            {"role": "user", "content": prompt}
-        ],
-        "temperature": 0.7
-    }
 
-    try:
-        with httpx.Client(timeout=45.0) as client:
-            res = client.post(url, headers=headers, json=payload)
-            if res.status_code == 200:
-                data = res.json()
-                return data["choices"][0]["message"]["content"]
-            else:
-                log.warning("Groq API error %d: %s", res.status_code, res.text[:140])
-                return ""
-    except Exception as e:
-        log.warning("Groq request failed: %s", e)
-        return ""
+    with httpx.Client(timeout=45.0) as client:
+        for attempt in range(3):
+            for model in models:
+                payload = {
+                    "model": model,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": "You are a Python programming expert. Provide working code with explicit 'pip install ...' commands and all 'import ...' statements."
+                        },
+                        {"role": "user", "content": prompt}
+                    ],
+                    "temperature": 0.7
+                }
+                try:
+                    res = client.post(url, headers=headers, json=payload)
+                    if res.status_code == 200:
+                        data = res.json()
+                        short_name = model.split("/")[-1]
+                        return data["choices"][0]["message"]["content"], short_name
+                    if res.status_code == 429:
+                        retry_after = float(res.headers.get("retry-after", 15))
+                        wait_s = min(max(retry_after, 5.0), 30.0)
+                        log.warning("Groq (%s) rate-limited (429), sleeping %.1fs...", model, wait_s)
+                        time.sleep(wait_s)
+                    else:
+                        log.warning("Groq API error (%s) %d: %s", model, res.status_code, res.text[:140])
+                except Exception as e:
+                    log.warning("Groq request failed (%s): %s", model, e)
+
+    return "", models[0].split("/")[-1]
 
 
-def collect_from_llm(provider: str, prompts: list[str]) -> list[dict]:
+def _load_progress() -> dict:
+    if PROGRESS_FILE.exists():
+        try:
+            return json.loads(PROGRESS_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {"completed": {"gemini": [], "groq": []}, "stats": {}}
+
+
+def _save_progress(progress: dict) -> None:
+    PROGRESS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    PROGRESS_FILE.write_text(json.dumps(progress, indent=2), encoding="utf-8")
+
+
+def collect_from_llm(provider: str, prompts: list[str], resume: bool = True) -> list[dict]:
     """Ask `provider` ('gemini' or 'groq') each prompt and return hallucinated names as rows."""
     hallucinated_rows = []
     held_out = get_held_out_names()
+    progress = _load_progress() if resume else {"completed": {"gemini": [], "groq": []}, "stats": {}}
+    done_indices = set(progress.get("completed", {}).get(provider, []))
 
-    model_name = "gemini-3.1-flash-lite-preview" if provider == "gemini" else "gpt-oss-20b"
-    log.info("Starting collection from provider '%s' (Model: %s) on %d prompts...", provider, model_name, len(prompts))
+    total_checked = 0
+    total_valid = 0
+    total_hallucinated = 0
+
+    log.info("Starting collection from provider '%s' on %d prompts (already completed: %d)...",
+             provider, len(prompts), len(done_indices))
 
     for idx, prompt in enumerate(prompts, 1):
-        log.info("[%s] Prompt %d/%d: %s...", provider.upper(), idx, len(prompts), prompt[:50])
+        if resume and idx in done_indices:
+            continue
+
+        log.info("[%s] Prompt %d/%d: %s...", provider.upper(), idx, len(prompts), prompt[:55])
 
         if provider == "gemini":
             response_text, model_name = query_gemini(prompt)
         elif provider == "groq":
-            response_text = query_groq(prompt)
+            response_text, model_name = query_groq(prompt)
         else:
             log.error("Unknown provider: %s", provider)
             continue
 
         if not response_text:
-            time.sleep(1.0)
+            log.warning("[%s] Empty response on prompt %d; skipping checkpoint so it can retry later.", provider.upper(), idx)
+            time.sleep(1.5)
             continue
 
         candidates = extract_packages_from_text(response_text)
         for pkg in candidates:
-            # Rule 4: Never insert names in the held-out test set
             if pkg in held_out:
-                log.info("Skipping held-out test set package: %s", pkg)
                 continue
 
-            # Check PyPI
+            total_checked += 1
             exists = check_pypi_exists(pkg)
-            if not exists:
+            if exists:
+                total_valid += 1
+            else:
+                total_hallucinated += 1
                 log.info("🎯 Found Hallucinated Package: '%s' via %s!", pkg, model_name)
                 hallucinated_rows.append({
                     "name": pkg,
@@ -233,9 +279,35 @@ def collect_from_llm(provider: str, prompts: list[str]) -> list[dict]:
                     "model": model_name
                 })
 
-        time.sleep(1.0)  # Rate limiting
+        done_indices.add(idx)
+        progress.setdefault("completed", {})[provider] = sorted(done_indices)
+        prev_stats = progress.setdefault("stats", {}).get(provider, {"checked": 0, "valid": 0, "hallucinated": 0})
+        progress["stats"][provider] = {
+            "checked": prev_stats["checked"] + total_checked,
+            "valid": prev_stats["valid"] + total_valid,
+            "hallucinated": prev_stats["hallucinated"] + total_hallucinated,
+        }
+        total_checked = total_valid = total_hallucinated = 0
 
-    log.info("Finished [%s]: Found %d hallucinated package references.", provider, len(hallucinated_rows))
+        # Checkpoint every 5 prompts so progress is never lost
+        if idx % 5 == 0 or idx == len(prompts):
+            _save_progress(progress)
+            if hallucinated_rows:
+                save_evidence(hallucinated_rows)
+                hallucinated_rows.clear()
+
+        time.sleep(1.0)
+
+    _save_progress(progress)
+    if hallucinated_rows:
+        save_evidence(hallucinated_rows)
+
+    st = progress.get("stats", {}).get(provider, {})
+    chk = st.get("checked", 0)
+    hal = st.get("hallucinated", 0)
+    rate = (hal / chk * 100) if chk else 0.0
+    log.info("Finished [%s]: Checked %d packages (%d valid on PyPI, %d hallucinated = %.2f%% hallucination rate).",
+             provider, chk, st.get("valid", 0), hal, rate)
     return hallucinated_rows
 
 
@@ -258,23 +330,17 @@ def load_spracklen(path: str = str(SPRACKLEN_CSV)) -> list[dict]:
                 raw_name = item[1].strip().strip('"\'')
                 norm_name = normalize(raw_name)
 
-                # Filter clean package name format
                 if not re.match(r"^[a-z0-9][a-z0-9\-_]{1,63}$", norm_name):
                     continue
                 if norm_name in held_out:
                     continue
 
-                # Parse model set e.g. "{'Deepseek_6B', 'Magicoder_6B'}"
                 model_str = item[2]
                 try:
                     models = ast.literal_eval(model_str)
                     if isinstance(models, set):
                         for m in models:
-                            rows.append({
-                                "name": norm_name,
-                                "source": "spracklen",
-                                "model": str(m)
-                            })
+                            rows.append({"name": norm_name, "source": "spracklen", "model": str(m)})
                     else:
                         rows.append({"name": norm_name, "source": "spracklen", "model": "unknown"})
                 except Exception:
@@ -288,9 +354,8 @@ def load_spracklen(path: str = str(SPRACKLEN_CSV)) -> list[dict]:
 
 
 def save_evidence(rows: list[dict]) -> None:
-    """Insert rows into the PostgreSQL evidence table or save locally."""
+    """Insert rows into the PostgreSQL evidence table and persist locally."""
     if not rows:
-        log.info("No evidence rows to save.")
         return
 
     saved_to_db = False
@@ -309,13 +374,11 @@ def save_evidence(rows: list[dict]) -> None:
     except Exception as e:
         log.warning("Could not write to Postgres: %s", e)
 
-    # Always persist locally to JSON and CSV as an offline artifact
     out_dir = DATA_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
     json_path = out_dir / "harvested_evidence.json"
     csv_path = out_dir / "harvested_evidence.csv"
 
-    # Save JSON
     existing = []
     if json_path.exists():
         try:
@@ -323,7 +386,6 @@ def save_evidence(rows: list[dict]) -> None:
         except Exception:
             existing = []
     combined = existing + rows
-    # Deduplicate
     unique = []
     seen = set()
     for item in combined:
@@ -334,7 +396,6 @@ def save_evidence(rows: list[dict]) -> None:
 
     json_path.write_text(json.dumps(unique, indent=2), encoding="utf-8")
 
-    # Save CSV
     with csv_path.open(mode="w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=["name", "source", "model"])
         writer.writeheader()
@@ -345,32 +406,48 @@ def save_evidence(rows: list[dict]) -> None:
         log.info("Note: DATABASE_URL not connected; records saved to local data files.")
 
 
+def load_prompts(prompts_file: str | None) -> list[str]:
+    """Load prompts from JSON file, falling back to stress_test_240.json or DEFAULT_PROMPTS."""
+    path = Path(prompts_file) if prompts_file else DEFAULT_PROMPTS_FILE
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            prompts = [str(p).strip() for p in data if str(p).strip()]
+            if prompts:
+                log.info("Loaded %d prompts from %s", len(prompts), path)
+                return prompts
+        except Exception as e:
+            log.warning("Could not load %s: %s", path, e)
+    return DEFAULT_PROMPTS
+
+
 def main():
     parser = argparse.ArgumentParser(description="PackGuard Live AI Hallucination Harvesting")
     parser.add_argument("--provider", choices=["gemini", "groq", "both"], default="both", help="LLM provider to query")
     parser.add_argument("--spracklen", action="store_true", help="Also ingest Spracklen et al. academic benchmark dataset")
-    parser.add_argument("--limit", type=int, default=10, help="Number of prompts to run per provider")
+    parser.add_argument("--prompts-file", type=str, default=None, help="Path to JSON list of prompts")
+    parser.add_argument("--limit", type=int, default=240, help="Number of prompts to run per provider")
+    parser.add_argument("--no-resume", action="store_true", help="Ignore saved checkpoint and run from prompt 1")
     args = parser.parse_args()
 
-    prompts = DEFAULT_PROMPTS[:args.limit]
-    evidence_rows = []
+    prompts = load_prompts(args.prompts_file)[:args.limit]
+    resume = not args.no_resume
 
     if args.spracklen:
-        evidence_rows.extend(load_spracklen())
+        save_evidence(load_spracklen())
 
     if args.provider in ("gemini", "both"):
         if GEMINI_API_KEY:
-            evidence_rows.extend(collect_from_llm("gemini", prompts))
+            collect_from_llm("gemini", prompts, resume=resume)
         else:
             log.warning("GEMINI_API_KEY missing from environment. Skipping Gemini.")
 
     if args.provider in ("groq", "both"):
         if GROQ_API_KEY:
-            evidence_rows.extend(collect_from_llm("groq", prompts))
+            collect_from_llm("groq", prompts, resume=resume)
         else:
             log.warning("GROQ_API_KEY missing from environment. Skipping Groq.")
 
-    save_evidence(evidence_rows)
     log.info("Evidence harvesting pipeline finished successfully.")
 
 

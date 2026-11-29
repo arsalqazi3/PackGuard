@@ -406,13 +406,60 @@ def save_evidence(rows: list[dict]) -> None:
         log.info("Note: DATABASE_URL not connected; records saved to local data files.")
 
 
+def _normalize_prompt(p) -> str:
+    """Convert a raw prompt entry (string or SO/LLM dict) to a clean plain-text string."""
+    if isinstance(p, dict):
+        # SO_AT.json JSONL format: {"0": "Title: ...\nBody: ..."}
+        raw = p.get("0") or next(iter(p.values()), "")
+        # Strip HTML tags
+        raw = re.sub(r"<[^>]+>", " ", raw)
+        # Decode common HTML entities
+        raw = (raw.replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">")
+                  .replace("&amp;", "&").replace("&#39;", "'").replace("&nbsp;", " "))
+        # Collapse whitespace
+        return re.sub(r"\s+", " ", raw).strip()
+    return str(p).strip()
+
+
+def _load_jsonl(path: Path) -> list:
+    """Parse a JSONL file (one JSON value per line) and return a list of parsed objects."""
+    items = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            items.append(json.loads(line))
+        except json.JSONDecodeError:
+            pass
+    return items
+
+
 def load_prompts(prompts_file: str | None) -> list[str]:
-    """Load prompts from JSON file, falling back to stress_test_240.json or DEFAULT_PROMPTS."""
+    """Load prompts from JSON file, falling back to stress_test_240.json or DEFAULT_PROMPTS.
+
+    Handles all formats found in PackageHallucination datasets:
+    - JSON array of strings          (stress_test_240.json)
+    - JSONL strings, one per line    (LLM_AT.json)
+    - JSONL dicts {"0": "..."}       (SO_AT.json — Title + HTML Body)
+    """
     path = Path(prompts_file) if prompts_file else DEFAULT_PROMPTS_FILE
     if path.exists():
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            prompts = [str(p).strip() for p in data if str(p).strip()]
+            raw_text = path.read_text(encoding="utf-8")
+            # Try standard JSON first (array or object)
+            try:
+                data = json.loads(raw_text)
+                if isinstance(data, dict):
+                    items = [data[k] for k in sorted(data, key=lambda x: int(x) if str(x).isdigit() else 0)]
+                else:
+                    items = data
+            except json.JSONDecodeError:
+                # Fall back to JSONL (one object per line)
+                items = _load_jsonl(path)
+
+            prompts = [_normalize_prompt(p) for p in items]
+            prompts = [p for p in prompts if p and len(p) > 10]
             if prompts:
                 log.info("Loaded %d prompts from %s", len(prompts), path)
                 return prompts

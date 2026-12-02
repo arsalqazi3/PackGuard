@@ -105,4 +105,19 @@ Thresholds come from `WARN_THRESHOLD` (default 0.5) and `BLOCK_THRESHOLD` (defau
 - Work on your own branch, never push straight to main.
 - Open a PR and merge only when CI passes.
 - Never commit `.env` or any API key. This repo is public.
+- Never commit personal data (phone numbers, emails, CGPAs, student IDs) or documents such as proposals and reports.
 - Never train on the held-out test set in `risk/data/test/`, and never use it for the evidence table.
+
+## Personal data check
+
+`tools/check_personal_data.py` warns about phone numbers, emails, student IDs, CGPAs, CNIC numbers, API keys, `.env` files and Word, PowerPoint, Excel or PDF files. It opens Word, PowerPoint and Excel files and reads their text and author details too. Found values are masked in the output.
+
+It runs automatically on every push to any branch (the "Personal data check" workflow). You can also run it yourself:
+
+```bash
+python tools/check_personal_data.py            # all tracked files
+python tools/check_personal_data.py --staged   # files staged for your next commit
+python tools/check_personal_data.py --history  # every commit on every branch
+```
+
+To run it before every commit in your own clone, install the hook once with `pip install pre-commit` and `pre-commit install`. If a match is a false positive, add the file's path to `.personal-data-allowlist`.

@@ -1,0 +1,12 @@
+# Optional local check before every commit. To turn it on in your own clone:
+#   pip install pre-commit
+#   pre-commit install
+repos:
+  - repo: local
+    hooks:
+      - id: personal-data
+        name: Personal data, secrets and documents
+        entry: python tools/check_personal_data.py --staged
+        language: system
+        pass_filenames: false
+        always_run: true

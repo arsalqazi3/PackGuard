@@ -353,26 +353,77 @@ def load_spracklen(path: str = str(SPRACKLEN_CSV)) -> list[dict]:
     return rows
 
 
+def insert_evidence_to_db(rows: list[dict]) -> int:
+    """Insert normalized evidence rows into PostgreSQL `evidence` table, skipping duplicates and held-out names."""
+    if not rows:
+        return 0
+
+    db_url = (os.getenv("DATABASE_URL") or DATABASE_URL or "").strip()
+    if not db_url:
+        log.info("Note: DATABASE_URL not set; skipping PostgreSQL insert.")
+        return 0
+
+    held_out = get_held_out_names()
+    normalized_rows = []
+    seen = set()
+    for r in rows:
+        norm_name = normalize(r.get("name", "").strip())
+        if not norm_name or norm_name in held_out:
+            continue
+        source = (r.get("source") or "").strip()
+        model = (r.get("model") or "").strip()
+        key = (norm_name, source, model)
+        if key not in seen:
+            seen.add(key)
+            normalized_rows.append(key)
+
+    if not normalized_rows:
+        return 0
+
+    try:
+        from gateway import db
+        if not db.DATABASE_URL:
+            db.DATABASE_URL = db_url
+        pool = db._get_pool()
+        if pool is None:
+            return 0
+        with pool.connection() as conn:
+            existing = set(conn.execute("SELECT name, source, COALESCE(model, '') FROM evidence").fetchall())
+            to_insert = [row for row in normalized_rows if row not in existing]
+            if to_insert:
+                with conn.cursor() as cur:
+                    cur.executemany(
+                        "INSERT INTO evidence (name, source, model) VALUES (%s, %s, %s)",
+                        to_insert,
+                    )
+                conn.commit()
+            log.info("Inserted %d new records into PostgreSQL 'evidence' table (%d already present).",
+                     len(to_insert), len(normalized_rows) - len(to_insert))
+            return len(to_insert)
+    except Exception as e:
+        log.warning("Could not write to Postgres: %s", e)
+        return 0
+
+
+def load_evidence_csv(csv_path: str | Path | None = None) -> int:
+    """Load harvested evidence from CSV into PostgreSQL `evidence` table with PEP 503 normalization."""
+    path = Path(csv_path) if csv_path else (DATA_DIR / "harvested_evidence.csv")
+    if not path.exists():
+        log.error("Evidence CSV not found at %s", path)
+        return 0
+    with path.open(mode="r", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    log.info("Loaded %d rows from %s", len(rows), path)
+    return insert_evidence_to_db(rows)
+
+
 def save_evidence(rows: list[dict]) -> None:
     """Insert rows into the PostgreSQL evidence table and persist locally."""
     if not rows:
         return
 
-    saved_to_db = False
-    try:
-        from gateway import db
-        pool = db._get_pool()
-        if pool is not None:
-            with pool.connection() as conn:
-                for r in rows:
-                    conn.execute(
-                        "INSERT INTO evidence (name, source, model) VALUES (%s, %s, %s)",
-                        (r["name"], r["source"], r["model"])
-                    )
-            log.info("Saved %d records into PostgreSQL 'evidence' table.", len(rows))
-            saved_to_db = True
-    except Exception as e:
-        log.warning("Could not write to Postgres: %s", e)
+    inserted = insert_evidence_to_db(rows)
+    saved_to_db = inserted > 0 or bool((os.getenv("DATABASE_URL") or DATABASE_URL or "").strip())
 
     out_dir = DATA_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -472,10 +523,16 @@ def main():
     parser = argparse.ArgumentParser(description="PackGuard Live AI Hallucination Harvesting")
     parser.add_argument("--provider", choices=["gemini", "groq", "both"], default="both", help="LLM provider to query")
     parser.add_argument("--spracklen", action="store_true", help="Also ingest Spracklen et al. academic benchmark dataset")
+    parser.add_argument("--load-csv", action="store_true", help="Load harvested_evidence.csv into PostgreSQL evidence table and exit")
+    parser.add_argument("--csv-path", type=str, default=None, help="Optional CSV path for --load-csv")
     parser.add_argument("--prompts-file", type=str, default=None, help="Path to JSON list of prompts")
     parser.add_argument("--limit", type=int, default=240, help="Number of prompts to run per provider")
     parser.add_argument("--no-resume", action="store_true", help="Ignore saved checkpoint and run from prompt 1")
     args = parser.parse_args()
+
+    if args.load_csv:
+        load_evidence_csv(args.csv_path)
+        return
 
     prompts = load_prompts(args.prompts_file)[:args.limit]
     resume = not args.no_resume

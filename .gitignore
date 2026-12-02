@@ -11,6 +11,7 @@ node_modules/
 risk/data/raw/
 risk/data/cache/
 Zenodo dataset/
+PackageHallucination/
 *.pkl
 *.joblib
 *.ubj

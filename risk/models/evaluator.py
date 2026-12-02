@@ -12,7 +12,7 @@ from typing import Dict, List
 
 from core_guard.checks import baseline_score
 from gateway.evaluate import decide
-from risk.config import GROUND_TRUTH_DIR
+from risk.config import HELD_OUT_PATH
 from risk.dataset.signals import build_feature_table
 from risk.models.xgboost_model import PackGuardXGBoostModel
 
@@ -63,6 +63,9 @@ class ModelEvaluator:
     def compare(self, X: pd.DataFrame, y: pd.Series, signals: List[dict]) -> pd.DataFrame:
         y_true = y.to_numpy()
 
+        missing_rule = np.array([0.0 if s.get("exists_on_pypi") else 1.0 for s in signals])
+        missing_metrics = calculate_metrics(y_true, missing_rule.astype(int), missing_rule)
+
         baseline_proba = np.array([baseline_score(s) for s in signals])
         baseline_metrics = calculate_metrics(y_true, _block_labels(baseline_proba), baseline_proba)
 
@@ -70,13 +73,48 @@ class ModelEvaluator:
         xgb_metrics = calculate_metrics(y_true, _block_labels(xgb_proba), xgb_proba)
 
         return pd.DataFrame([
+            {"Model": "Rule: risky if not on PyPI", **missing_metrics},
             {"Model": "Core Guard Baseline", **baseline_metrics},
             {"Model": "PackGuard XGBoost", **xgb_metrics}
         ])
 
+    def evaluate_by_group(
+        self, df_test: pd.DataFrame, X: pd.DataFrame, y: pd.Series, signals: List[dict]
+    ) -> pd.DataFrame:
+        """Compute recall (for risky groups) and FPR (for safe groups) per dataset group."""
+        kept_names = {s["name"] for s in signals}
+        # Align groups to kept_signals order
+        name_to_group = dict(zip(df_test["package_name"], df_test["group"]))
+        groups = [name_to_group.get(s["name"], "unknown") for s in signals]
+
+        y_true = y.to_numpy()
+        missing_pred = np.array([0 if s.get("exists_on_pypi") else 1 for s in signals])
+        base_pred = _block_labels(np.array([baseline_score(s) for s in signals]))
+        xgb_pred = _block_labels(self.xgb_model.predict_proba(X))
+
+        rows = []
+        for grp in sorted(set(groups)):
+            idx = [i for i, g in enumerate(groups) if g == grp]
+            yt = y_true[idx]
+            label = int(yt[0])
+            row = {"Group": grp, "Label": label, "Count": len(idx)}
+            for name, preds in [
+                ("Rule (not on PyPI)", missing_pred[idx]),
+                ("Core Guard Baseline", base_pred[idx]),
+                ("PackGuard XGBoost", xgb_pred[idx]),
+            ]:
+                if label == 1:
+                    val = float(np.mean(preds == 1))
+                    row[f"{name} Recall"] = round(val, 4)
+                else:
+                    val = float(np.mean(preds == 1))
+                    row[f"{name} FPR"] = round(val, 4)
+            rows.append(row)
+        return pd.DataFrame(rows)
+
     def evaluate_test_set(self, test_ground_truth_path=None) -> pd.DataFrame:
         if test_ground_truth_path is None:
-            test_ground_truth_path = GROUND_TRUTH_DIR / "held_out_test_ground_truth.csv"
+            test_ground_truth_path = HELD_OUT_PATH
 
         df_test = pd.read_csv(test_ground_truth_path)
         print(f"Loaded held-out test set with {len(df_test)} packages.")

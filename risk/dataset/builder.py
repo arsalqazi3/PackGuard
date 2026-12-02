@@ -1,177 +1,199 @@
-import os
-import random
+"""Real dataset builder for PackGuard AI Risk Prediction.
+
+Builds a labelled dataset (package_name, label, group) from real sources:
+- hallucinated_missing    (1): Spracklen + Gemini/Groq names not on PyPI
+- hallucinated_registered (1): Reviewed hallucinated names registered on PyPI (slopsquats/stubs)
+- malicious               (1): OSSF MAL- PyPI advisories (ossf/malicious-packages)
+- genuine_popular         (0): Sample from core_guard/data/top_packages.txt
+- genuine_small           (0): Verified PyPI packages outside top 15k, >=1 yr old, with repo link
+
+Splits 70% train / 15% validation / 15% locked held-out test, stratified by group.
+"""
+import csv
 import json
-import pandas as pd
+import random
+import sys
 from pathlib import Path
-from typing import List, Tuple, Dict
-from risk.config import (
-    GROUND_TRUTH_DIR,
-    PYPI_MASTER_LIST_PATH,
-    AI_SUSPICIOUS_AFFIXES
-)
+
+import pandas as pd
+from sklearn.model_selection import train_test_split
+
+from core_guard import checks
+from risk.config import DATA_DIR, GROUND_TRUTH_DIR, HELD_OUT_PATH, TEST_DIR
 from risk.features.lexical import normalize_package_name
 
-# Fix random seed for reproducibility (essential for academic evaluation)
 RANDOM_SEED = 42
-random.seed(RANDOM_SEED)
+RAW_DIR = DATA_DIR / "raw"
+EVIDENCE_CSV = DATA_DIR / "harvested_evidence.csv"
 
-# Core popular libraries commonly used by developers
-BASE_POPULAR_LIBRARIES = [
-    "requests", "flask", "django", "numpy", "pandas", "scipy", "scikit-learn",
-    "torch", "tensorflow", "fastapi", "pydantic", "sqlalchemy", "celery",
-    "redis", "pytest", "boto3", "httpx", "aiohttp", "pillow", "matplotlib",
-    "jwt", "pyjwt", "cryptography", "paramiko", "docker", "beautifulsoup4",
-    "selenium", "psycopg2", "mysqlclient", "grpcio", "protobuf", "urllib3",
-    "click", "typer", "jinja2", "uvicorn", "gunicorn", "spacy", "nltk",
-    "transformers", "huggingface-hub", "langchain", "openai", "anthropic"
-]
 
-def generate_synthetic_hallucinations(count: int = 1500) -> List[str]:
-    """
-    Generates realistic AI-hallucinated package names following observed empirical distributions
-    from LLM studies (e.g., library-affix, task-specific affixes, phantom combinations).
-    Examples: 'flask-jwt-helper', 'requests-oauth-util', 'pytorch-vision-core'.
-    """
-    hallucinations = set()
-    affixes = list(AI_SUSPICIOUS_AFFIXES)
+def _load_hallucinated_groups(max_missing: int = 600) -> tuple[list[dict], list[dict]]:
+    """Build hallucinated_registered (reviewed) and hallucinated_missing lists."""
+    reg_meta_path = RAW_DIR / "non_top_registered_meta.json"
+    reg_cands_path = RAW_DIR / "hallucinated_registered_candidates.json"
 
-    prefixes = [
-        "py", "python", "ai", "ml", "fast", "smart", "easy", "simple",
-        "quick", "super", "micro", "deep", "auto", "async"
+    registered_names: set[str] = set()
+    registered_rows: list[dict] = []
+
+    if reg_cands_path.exists():
+        for item in json.loads(reg_cands_path.read_text(encoding="utf-8")):
+            registered_names.add(normalize_package_name(item["name"]))
+
+    stdlib = getattr(sys, "stdlib_module_names", set())
+    if reg_meta_path.exists():
+        for entry in json.loads(reg_meta_path.read_text(encoding="utf-8")):
+            name = normalize_package_name(entry["name"])
+            if not name or name in stdlib:
+                continue
+            m = entry.get("meta") or {}
+            first = str(m.get("first_upload") or "")
+            rel = m.get("releases") or 0
+            desc = m.get("description_length") or 0
+            repo = m.get("has_repository")
+            # Exclude clearly established genuine packages
+            is_established = rel >= 5 and desc >= 200 and first and first < "2023"
+            if not is_established and (
+                first >= "2023-01-01"
+                or (rel <= 2 and desc < 100 and not repo)
+                or rel == 0
+            ):
+                registered_rows.append({
+                    "package_name": name,
+                    "label": 1,
+                    "group": "hallucinated_registered",
+                    "source": "spracklen_registered_reviewed",
+                })
+
+    missing_candidates: dict[str, str] = {}
+    if EVIDENCE_CSV.exists():
+        with EVIDENCE_CSV.open(encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                name = normalize_package_name(r.get("name", ""))
+                if not name or name in registered_names:
+                    continue
+                missing_candidates.setdefault(name, r.get("source", "evidence"))
+
+    rng = random.Random(RANDOM_SEED)
+    missing_names = sorted(missing_candidates)
+    if len(missing_names) > max_missing:
+        missing_names = rng.sample(missing_names, max_missing)
+
+    missing_rows = [
+        {
+            "package_name": n,
+            "label": 1,
+            "group": "hallucinated_missing",
+            "source": missing_candidates[n],
+        }
+        for n in missing_names
+    ]
+    return missing_rows, registered_rows
+
+
+def _load_malicious(max_count: int = 600) -> list[dict]:
+    """Load OSSF MAL- PyPI package names."""
+    mal_path = RAW_DIR / "ossf_malicious_pypi.txt"
+    if not mal_path.exists():
+        raise FileNotFoundError(
+            f"Missing {mal_path}. Extract PyPI names from ossf/malicious-packages first."
+        )
+    names = sorted({
+        normalize_package_name(line.strip())
+        for line in mal_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    })
+    names = [n for n in names if n]
+    rng = random.Random(RANDOM_SEED)
+    if len(names) > max_count:
+        names = rng.sample(names, max_count)
+    return [
+        {"package_name": n, "label": 1, "group": "malicious", "source": "ossf_mal"}
+        for n in names
     ]
 
-    domains = [
-        "auth", "jwt", "oauth", "cache", "token", "crypto", "sql", "db",
-        "mongo", "redis", "s3", "storage", "email", "sms", "scraper",
-        "crawler", "parser", "validator", "serializer", "logger", "metrics",
-        "tracer", "limiter", "router", "webhook", "exporter", "loader"
+
+def _load_genuine_popular(exclude: set[str], max_count: int = 600) -> list[dict]:
+    """Sample genuine popular packages from core_guard/data/top_packages.txt."""
+    top = [normalize_package_name(n) for n in checks.load_top_packages()]
+    pool = sorted({n for n in top if n and n not in exclude})
+    rng = random.Random(RANDOM_SEED)
+    if len(pool) > max_count:
+        pool = rng.sample(pool, max_count)
+    return [
+        {"package_name": n, "label": 0, "group": "genuine_popular", "source": "top_5000"}
+        for n in pool
     ]
 
-    while len(hallucinations) < count:
-        strategy = random.randint(1, 6)
-        if strategy == 1:
-            # Base + Domain + Affix: flask-jwt-helper
-            lib = random.choice(BASE_POPULAR_LIBRARIES)
-            domain = random.choice(domains)
-            affix = random.choice(affixes)
-            name = f"{lib}-{domain}-{affix}"
-        elif strategy == 2:
-            # Base + Affix: requests-utils, pandas-helper
-            lib = random.choice(BASE_POPULAR_LIBRARIES)
-            affix = random.choice(affixes)
-            name = f"{lib}-{affix}"
-        elif strategy == 3:
-            # Prefix + Domain + Affix: py-auth-helper, fast-cache-tools
-            prefix = random.choice(prefixes)
-            domain = random.choice(domains)
-            affix = random.choice(affixes)
-            name = f"{prefix}-{domain}-{affix}"
-        elif strategy == 4:
-            # Typosquat with Affix: reuqests-helper, fastappi-core
-            lib = random.choice(BASE_POPULAR_LIBRARIES)
-            if len(lib) > 4:
-                idx = random.randint(1, len(lib) - 2)
-                typo_lib = lib[:idx] + lib[idx+1] + lib[idx] + lib[idx+2:]
-            else:
-                typo_lib = lib + "s"
-            affix = random.choice(affixes)
-            name = f"{typo_lib}-{affix}"
-        elif strategy == 5:
-            # Pure Typosquats of popular packages (NO affix!)
-            lib = random.choice(BASE_POPULAR_LIBRARIES)
-            if len(lib) > 4:
-                idx = random.randint(1, len(lib) - 2)
-                name = lib[:idx] + lib[idx+1] + lib[idx] + lib[idx+2:]
-            else:
-                name = lib + random.choice(["s", "x", "z", "1"])
-        else:
-            # Phantom unregistered packages without affixes
-            p1 = random.choice(prefixes)
-            d1 = random.choice(domains)
-            d2 = random.choice(domains)
-            name = f"{p1}-{d1}-{d2}"
 
-        norm = normalize_package_name(name)
-        if norm:
-            hallucinations.add(norm)
-
-    return list(hallucinations)
+def _load_genuine_small(exclude: set[str], max_count: int = 600) -> list[dict]:
+    """Load verified genuine_small packages (outside top 15k, >=1yr old, with repo link)."""
+    small_path = RAW_DIR / "genuine_small_candidates.json"
+    if not small_path.exists():
+        raise FileNotFoundError(f"Missing {small_path}.")
+    items = json.loads(small_path.read_text(encoding="utf-8"))
+    rows = []
+    for item in items:
+        n = normalize_package_name(item["name"])
+        if n and n not in exclude:
+            rows.append({
+                "package_name": n,
+                "label": 0,
+                "group": "genuine_small",
+                "source": "pypi_outside_top15k",
+            })
+        if len(rows) >= max_count:
+            break
+    return rows
 
 
-def load_legitimate_packages(sample_size: int = 3000) -> List[str]:
-    """Loads a representative sample of legitimate PyPI packages."""
-    legitimate = set()
+def build_and_split_dataset() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Build real dataset, deduplicate by PEP 503 name, and save 70/15/15 stratified splits."""
+    missing_rows, registered_rows = _load_hallucinated_groups()
+    malicious_rows = _load_malicious()
 
-    # 1. Include core popular packages first
-    for lib in BASE_POPULAR_LIBRARIES:
-        norm = normalize_package_name(lib)
-        if norm:
-            legitimate.add(norm)
+    risky_names = {
+        r["package_name"] for r in (missing_rows + registered_rows + malicious_rows)
+    }
+    popular_rows = _load_genuine_popular(exclude=risky_names)
+    small_rows = _load_genuine_small(
+        exclude=risky_names | {r["package_name"] for r in popular_rows}
+    )
 
-    # 2. Sample from PyPI master list
-    if PYPI_MASTER_LIST_PATH.exists():
-        with open(PYPI_MASTER_LIST_PATH, "r", encoding="utf-8", errors="ignore") as f:
-            all_lines = [line.strip().lower() for line in f if line.strip()]
-        
-        # Take a random sample from the 500k packages
-        sampled = random.sample(all_lines, min(sample_size, len(all_lines)))
-        for s in sampled:
-            norm = normalize_package_name(s)
-            if norm:
-                legitimate.add(norm)
+    # Priority order for deduplication: malicious > hallucinated_registered > hallucinated_missing > genuine_*
+    ordered = malicious_rows + registered_rows + missing_rows + popular_rows + small_rows
+    seen: set[str] = set()
+    deduped: list[dict] = []
+    for row in ordered:
+        name = row["package_name"]
+        if name not in seen:
+            seen.add(name)
+            deduped.append(row)
 
-    return list(legitimate)
+    df = pd.DataFrame(deduped)
 
+    # Stratified 70% train / 15% val / 15% locked held-out test
+    train_df, temp_df = train_test_split(
+        df, test_size=0.30, random_state=RANDOM_SEED, stratify=df["group"]
+    )
+    val_df, test_df = train_test_split(
+        temp_df, test_size=0.50, random_state=RANDOM_SEED, stratify=temp_df["group"]
+    )
 
-def build_and_split_dataset(total_samples: int = 4000) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """
-    Constructs the ground truth dataset and partitions into:
-    - Train (70%)
-    - Validation (15%)
-    - Held-out Test (15%)
-    Saves them to disk in GROUND_TRUTH_DIR.
-    """
-    half_samples = total_samples // 2
-    legit_names = load_legitimate_packages(sample_size=half_samples)
-    hallucinated_names = generate_synthetic_hallucinations(count=half_samples)
+    GROUND_TRUTH_DIR.mkdir(parents=True, exist_ok=True)
+    TEST_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Ensure zero overlap
-    overlap = set(legit_names).intersection(set(hallucinated_names))
-    hallucinated_names = [h for h in hallucinated_names if h not in overlap]
+    cols = ["package_name", "label", "group"]
+    df.to_csv(GROUND_TRUTH_DIR / "dataset_provenance.csv", index=False)
+    train_df[cols].to_csv(GROUND_TRUTH_DIR / "train.csv", index=False)
+    val_df[cols].to_csv(GROUND_TRUTH_DIR / "val.csv", index=False)
+    test_df[cols].to_csv(HELD_OUT_PATH, index=False)
 
-    records = []
-    for name in legit_names:
-        records.append({"package_name": name, "label": 0, "type": "legitimate"})
-    for name in hallucinated_names:
-        records.append({"package_name": name, "label": 1, "type": "hallucinated"})
+    print(f"Total dataset: {len(df)} packages (seed={RANDOM_SEED})")
+    print("Counts by group:")
+    print(df.groupby(["group", "label"]).size().to_string())
+    print(f"\nSplits saved -> train: {len(train_df)}, val: {len(val_df)}, held_out: {len(test_df)}")
+    return train_df[cols], val_df[cols], test_df[cols]
 
-    df = pd.DataFrame(records)
-    # Shuffle
-    df = df.sample(frac=1.0, random_state=RANDOM_SEED).reset_index(drop=True)
-
-    n_total = len(df)
-    n_train = int(n_total * 0.70)
-    n_val = int(n_total * 0.15)
-
-    train_df = df.iloc[:n_train].copy()
-    val_df = df.iloc[n_train:n_train + n_val].copy()
-    test_df = df.iloc[n_train + n_val:].copy()
-
-    # Save to disk
-    train_path = GROUND_TRUTH_DIR / "train_ground_truth.csv"
-    val_path = GROUND_TRUTH_DIR / "val_ground_truth.csv"
-    test_path = GROUND_TRUTH_DIR / "held_out_test_ground_truth.csv"
-
-    train_df.to_csv(train_path, index=False)
-    val_df.to_csv(val_path, index=False)
-    test_df.to_csv(test_path, index=False)
-
-    print(f"Dataset generated successfully:")
-    print(f" - Train: {len(train_df)} samples ({train_path})")
-    print(f" - Val:   {len(val_df)} samples ({val_path})")
-    print(f" - Test:  {len(test_df)} samples ({test_path})")
-
-    return train_df, val_df, test_df
 
 if __name__ == "__main__":
     build_and_split_dataset()

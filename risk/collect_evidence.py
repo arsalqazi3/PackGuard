@@ -45,7 +45,7 @@ GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
-HELD_OUT_PATH = DATA_DIR / "ground_truth" / "held_out_test_ground_truth.csv"
+HELD_OUT_PATH = DATA_DIR / "test" / "held_out.csv"
 DEFAULT_PROMPTS_FILE = DATA_DIR / "prompts" / "stress_test_240.json"
 PROGRESS_FILE = DATA_DIR / "harvest_progress.json"
 SPRACKLEN_CSV = Path(__file__).resolve().parent.parent / "PackageHallucination" / "Data" / "Python" / "false_positive_packages.csv"

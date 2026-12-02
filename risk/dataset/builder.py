@@ -2,17 +2,16 @@
 
 Builds a labelled dataset (package_name, label, group) from real sources:
 - hallucinated_missing    (1): Spracklen + Gemini/Groq names not on PyPI
-- hallucinated_registered (1): Reviewed hallucinated names registered on PyPI (slopsquats/stubs)
+- hallucinated_registered (1): Hand-reviewed hallucinated names registered on PyPI (no metadata rules)
 - malicious               (1): OSSF MAL- PyPI advisories (ossf/malicious-packages)
 - genuine_popular         (0): Sample from core_guard/data/top_packages.txt
-- genuine_small           (0): Verified PyPI packages outside top 15k, >=1 yr old, with repo link
+- genuine_small           (0): Unfiltered random sample of PyPI packages outside top 15k
 
 Splits 70% train / 15% validation / 15% locked held-out test, stratified by group.
 """
 import csv
 import json
 import random
-import sys
 from pathlib import Path
 
 import pandas as pd
@@ -26,50 +25,46 @@ RANDOM_SEED = 42
 RAW_DIR = DATA_DIR / "raw"
 EVIDENCE_CSV = DATA_DIR / "harvested_evidence.csv"
 
+# Hand-reviewed hallucinated names currently registered on PyPI.
+# Labelled strictly by manual review / outside evidence (no age, release, or repo rules).
+REVIEWED_HALLUCINATED_REGISTERED: dict[str, str] = {
+    "adjoint": "hand_reviewed: hallucinated name registered as minimal stub",
+    "akamai": "hand_reviewed: hallucinated vendor name registered on PyPI",
+    "c9": "hand_reviewed: hallucinated short name registered as stub",
+    "cosmos-auth": "hand_reviewed: hallucinated Azure Cosmos auth package registered on PyPI",
+    "django-rest-framework": "hand_reviewed: hallucinated hyphenated name for djangorestframework",
+    "docker-compose-cli": "hand_reviewed: hallucinated CLI wrapper for docker-compose",
+    "feature-flag-python": "hand_reviewed: hallucinated feature-flag package registered on PyPI",
+    "python-jenkins-cli": "hand_reviewed: hallucinated CLI wrapper for python-jenkins",
+    "serverless-python-requirements": "hand_reviewed: npm plugin name hallucinated as PyPI package",
+    "wechat-api": "hand_reviewed: hallucinated WeChat API wrapper registered on PyPI",
+}
+
 
 def _load_hallucinated_groups(max_missing: int = 600) -> tuple[list[dict], list[dict]]:
-    """Build hallucinated_registered (reviewed) and hallucinated_missing lists."""
-    reg_meta_path = RAW_DIR / "non_top_registered_meta.json"
+    """Build hallucinated_registered (hand-reviewed) and hallucinated_missing lists."""
     reg_cands_path = RAW_DIR / "hallucinated_registered_candidates.json"
-
-    registered_names: set[str] = set()
-    registered_rows: list[dict] = []
-
+    all_registered_names: set[str] = set()
     if reg_cands_path.exists():
         for item in json.loads(reg_cands_path.read_text(encoding="utf-8")):
-            registered_names.add(normalize_package_name(item["name"]))
+            all_registered_names.add(normalize_package_name(item["name"]))
 
-    stdlib = getattr(sys, "stdlib_module_names", set())
-    if reg_meta_path.exists():
-        for entry in json.loads(reg_meta_path.read_text(encoding="utf-8")):
-            name = normalize_package_name(entry["name"])
-            if not name or name in stdlib:
-                continue
-            m = entry.get("meta") or {}
-            first = str(m.get("first_upload") or "")
-            rel = m.get("releases") or 0
-            desc = m.get("description_length") or 0
-            repo = m.get("has_repository")
-            # Exclude clearly established genuine packages
-            is_established = rel >= 5 and desc >= 200 and first and first < "2023"
-            if not is_established and (
-                first >= "2023-01-01"
-                or (rel <= 2 and desc < 100 and not repo)
-                or rel == 0
-            ):
-                registered_rows.append({
-                    "package_name": name,
-                    "label": 1,
-                    "group": "hallucinated_registered",
-                    "source": "spracklen_registered_reviewed",
-                })
+    registered_rows = [
+        {
+            "package_name": normalize_package_name(name),
+            "label": 1,
+            "group": "hallucinated_registered",
+            "source": reason,
+        }
+        for name, reason in sorted(REVIEWED_HALLUCINATED_REGISTERED.items())
+    ]
 
     missing_candidates: dict[str, str] = {}
     if EVIDENCE_CSV.exists():
         with EVIDENCE_CSV.open(encoding="utf-8") as f:
             for r in csv.DictReader(f):
                 name = normalize_package_name(r.get("name", ""))
-                if not name or name in registered_names:
+                if not name or name in all_registered_names:
                     continue
                 missing_candidates.setdefault(name, r.get("source", "evidence"))
 
@@ -126,8 +121,8 @@ def _load_genuine_popular(exclude: set[str], max_count: int = 600) -> list[dict]
 
 
 def _load_genuine_small(exclude: set[str], max_count: int = 600) -> list[dict]:
-    """Load verified genuine_small packages (outside top 15k, >=1yr old, with repo link)."""
-    small_path = RAW_DIR / "genuine_small_candidates.json"
+    """Load unfiltered random genuine_small packages from outside top 15k."""
+    small_path = RAW_DIR / "genuine_small_unfiltered.json"
     if not small_path.exists():
         raise FileNotFoundError(f"Missing {small_path}.")
     items = json.loads(small_path.read_text(encoding="utf-8"))
@@ -139,7 +134,7 @@ def _load_genuine_small(exclude: set[str], max_count: int = 600) -> list[dict]:
                 "package_name": n,
                 "label": 0,
                 "group": "genuine_small",
-                "source": "pypi_outside_top15k",
+                "source": "pypi_outside_top15k_unfiltered",
             })
         if len(rows) >= max_count:
             break
@@ -148,6 +143,16 @@ def _load_genuine_small(exclude: set[str], max_count: int = 600) -> list[dict]:
 
 def build_and_split_dataset() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Build real dataset, deduplicate by PEP 503 name, and save 70/15/15 stratified splits."""
+    # Remove old split files so stale splits are never reused
+    for old_file in [
+        GROUND_TRUTH_DIR / "dataset_provenance.csv",
+        GROUND_TRUTH_DIR / "train.csv",
+        GROUND_TRUTH_DIR / "val.csv",
+        HELD_OUT_PATH,
+    ]:
+        if old_file.exists():
+            old_file.unlink()
+
     missing_rows, registered_rows = _load_hallucinated_groups()
     malicious_rows = _load_malicious()
 
@@ -159,7 +164,6 @@ def build_and_split_dataset() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]
         exclude=risky_names | {r["package_name"] for r in popular_rows}
     )
 
-    # Priority order for deduplication: malicious > hallucinated_registered > hallucinated_missing > genuine_*
     ordered = malicious_rows + registered_rows + missing_rows + popular_rows + small_rows
     seen: set[str] = set()
     deduped: list[dict] = []

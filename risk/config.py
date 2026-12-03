@@ -8,6 +8,8 @@ REPO_ROOT = RISK_MODULE_DIR.parent
 DATA_DIR = RISK_MODULE_DIR / "data"
 CACHE_DIR = DATA_DIR / "cache"  # git ignored, only used while training
 GROUND_TRUTH_DIR = DATA_DIR / "ground_truth"
+TEST_DIR = DATA_DIR / "test"
+HELD_OUT_PATH = TEST_DIR / "held_out.csv"
 SAVED_MODELS_DIR = RISK_MODULE_DIR / "saved_models"
 
 # The model the gateway loads
@@ -28,8 +30,9 @@ AI_SUSPICIOUS_AFFIXES = {
 }
 
 # Feature names list for the XGBoost model
+# (excludes exists_on_pypi and days_since_last_release since the gateway already
+# blocks missing PyPI packages and 9999 leaks existence)
 FEATURE_COLUMNS = [
-    "exists_on_pypi",
     "name_length",
     "name_entropy",
     "has_hyphen_or_underscore",
@@ -40,7 +43,6 @@ FEATURE_COLUMNS = [
     "evidence_model_frequency",
     "package_age_days",
     "total_releases",
-    "days_since_last_release",
     "maintainer_count",
     "has_repository_url",
     "has_documentation_url",

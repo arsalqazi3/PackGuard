@@ -1,0 +1,6 @@
+Group,Label,Count,Rule (not on PyPI) FPR,Core Guard Baseline FPR,PackGuard XGBoost FPR,Rule (not on PyPI) Recall,Core Guard Baseline Recall,PackGuard XGBoost Recall
+genuine_popular,0,90,0.0,0.0,0.0,,,
+genuine_small,0,90,0.0,0.0,0.0111,,,
+hallucinated_missing,1,90,,,,1.0,1.0,1.0
+hallucinated_registered,1,2,,,,0.0,0.0,0.0
+malicious,1,90,,,,1.0,1.0,1.0

@@ -81,10 +81,8 @@ def test_features_from_signals():
     signals["hallucination_evidence"] = {"count": 3, "models": ["a", "b"], "sources": ["spracklen"]}
     features = extract_features(signals)
     assert list(features) == FEATURE_COLUMNS
-    assert features["exists_on_pypi"] == 1
     assert features["total_releases"] == 29
     assert features["package_age_days"] == 5000
-    assert features["days_since_last_release"] == 60
     assert features["maintainer_count"] == 1
     assert features["has_repository_url"] == 1
     assert features["has_documentation_url"] == 1
@@ -95,8 +93,9 @@ def test_features_from_signals():
 
 def test_features_for_missing_package():
     features = extract_features({"name": "reqeusts", "exists_on_pypi": False})
-    assert features["exists_on_pypi"] == 0
-    assert features["days_since_last_release"] == 9999
+    assert list(features) == FEATURE_COLUMNS
+    assert features["package_age_days"] == 0
+    assert features["total_releases"] == 0
 
 
 @pytest.mark.parametrize(
@@ -124,7 +123,6 @@ def test_saved_model_scores_real_signals():
 def test_explain_names_what_raised_the_score():
     reasons = model.explain({"name": "reqeusts", "exists_on_pypi": False})
     assert 1 <= len(reasons) <= 3
-    assert any("not registered on PyPI" in r for r in reasons)
     assert all("SHAP impact: +" in r for r in reasons)
 
 
@@ -220,7 +218,11 @@ def test_load_missing_model_raises(tmp_path):
 def test_evaluator_compares_against_core_guard_baseline(small_dataset):
     X, y, signals = small_dataset
     table = ModelEvaluator(PackGuardXGBoostModel.train(X, y)).compare(X, y, signals)
-    assert list(table["Model"]) == ["Core Guard Baseline", "PackGuard XGBoost"]
+    assert list(table["Model"]) == [
+        "Rule: risky if not on PyPI",
+        "Core Guard Baseline",
+        "PackGuard XGBoost",
+    ]
     baseline = table.iloc[0]
     assert baseline["True Positives"] == 30  # 0.9 from "not on PyPI" is a block
     assert baseline["False Positives"] == 0

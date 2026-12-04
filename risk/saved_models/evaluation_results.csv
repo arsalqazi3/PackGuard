@@ -1,0 +1,4 @@
+Model,Accuracy,Precision,Recall,F1-Score,False Positive Rate (FPR),ROC-AUC,True Positives,False Positives,True Negatives,False Negatives
+Rule: risky if not on PyPI,0.9945,1.0,0.989,0.9945,0.0,0.9945,180,0,180,2
+Core Guard Baseline,0.9945,1.0,0.989,0.9945,0.0,0.9977,180,0,180,2
+PackGuard XGBoost,0.9917,0.9945,0.989,0.9917,0.0056,0.9954,180,1,179,2

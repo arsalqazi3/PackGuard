@@ -62,6 +62,21 @@ PyPI lookups are cached in the `packages` table for `PACKAGE_CACHE_TTL_HOURS` (d
 
 The `/simple/` responses also carry `X-PackGuard-Decision` and `X-PackGuard-Score` headers. See `docs/threat-model.md` for what PackGuard does and does not protect against.
 
+## The AI risk model
+
+The gateway loads the model from `risk/saved_models/packguard_xgboost.json`. Features are built from the gateway's signals by `risk/features/pipeline.py`, for both training and live scoring, so the two always match. `risk.model.score()` returns only a number and the gateway decides what it means, using the thresholds above.
+
+The saved model is a first version trained on generated names, so its numbers do not measure real attacks yet.
+
+To train again, which needs internet access and takes a while:
+
+```bash
+pip install -r requirements-train.txt
+python -m risk.train
+```
+
+Signals are cached in `risk/data/cache/` (git ignored), so a rerun only fetches what is missing. To try the full logic on any package, run `python cli_demo.py requests reqeusts`.
+
 ## The /evaluate contract
 
 Request:
@@ -90,4 +105,19 @@ Thresholds come from `WARN_THRESHOLD` (default 0.5) and `BLOCK_THRESHOLD` (defau
 - Work on your own branch, never push straight to main.
 - Open a PR and merge only when CI passes.
 - Never commit `.env` or any API key. This repo is public.
+- Never commit personal data (phone numbers, emails, CGPAs, student IDs) or documents such as proposals and reports.
 - Never train on the held-out test set in `risk/data/test/`, and never use it for the evidence table.
+
+## Personal data check
+
+`tools/check_personal_data.py` warns about phone numbers, emails, student IDs, CGPAs, CNIC numbers, API keys, `.env` files and Word, PowerPoint, Excel or PDF files. It opens Word, PowerPoint and Excel files and reads their text and author details too. Found values are masked in the output.
+
+It runs automatically on every push to any branch (the "Personal data check" workflow). You can also run it yourself:
+
+```bash
+python tools/check_personal_data.py            # all tracked files
+python tools/check_personal_data.py --staged   # files staged for your next commit
+python tools/check_personal_data.py --history  # every commit on every branch
+```
+
+To run it before every commit in your own clone, install the hook once with `pip install pre-commit` and `pre-commit install`. If a match is a false positive, add the file's path to `.personal-data-allowlist`.

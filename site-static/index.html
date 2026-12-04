@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PackGuard: AI-made packages stop at the gate</title>
+<meta name="description" content="PackGuard is an install-time security gateway between pip and PyPI. It blocks AI-hallucinated and slopsquatted packages before they reach your machine. A Final Year Project at FAST-NUCES Karachi.">
+<meta name="theme-color" content="#0a0e0d">
+<meta property="og:title" content="PackGuard">
+<meta property="og:description" content="An install-time security gateway that blocks AI-hallucinated and slopsquatted Python packages.">
+<meta property="og:type" content="website">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Sans:wght@400;500&display=swap">
+<link rel="stylesheet" href="styles.css">
+<script>document.documentElement.classList.add('js')</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="bar">
+  <a class="mark" href="#top" translate="no" aria-label="PackGuard, back to top">
+    <svg width="22" height="24" viewBox="0 0 22 24" aria-hidden="true"><path d="M5 0h12l5 5v9l-11 10L0 14V5z" fill="currentColor"/><path d="M6.5 11.5l3 3 6-6.5" fill="none" stroke="var(--bg)" stroke-width="2.4" stroke-linecap="square"/></svg>
+    PackGuard
+  </a>
+  <nav aria-label="Sections">
+    <a href="#problem">Problem</a>
+    <a href="#how">How it works</a>
+    <a href="#layers">Layers</a>
+    <a href="#demo">Demo</a>
+    <a href="#research">Research</a>
+  </nav>
+</header>
+
+<main id="main">
+
+<!-- Hero: headline on the ground, the gateway on a cut stage -->
+<section class="hero" id="top" aria-labelledby="hero-title">
+  <div class="hero-copy">
+    <h1 id="hero-title" class="lines">
+      <span class="line"><span data-line style="--i:0">AI invents it.</span></span>
+      <span class="line"><span data-line style="--i:1">We block it.</span></span>
+    </h1>
+    <p class="hero-sub reveal">PackGuard is a security gateway between pip and PyPI. It stops the fake package names that AI coding tools invent, before anything is downloaded.</p>
+    <div class="hero-actions reveal">
+      <a class="btn cut" href="https://github.com/arsalqazi3/PackGuard">View on GitHub</a>
+      <a class="link" href="#demo">Watch It Block One</a>
+    </div>
+    <p class="hero-note reveal">Final Year Project, FAST-NUCES Karachi. In active development.</p>
+  </div>
+
+  <div class="stage">
+    <figure class="feed" data-ui aria-label="Example PackGuard gateway log">
+      <div class="feed-head">
+        <span>PackGuard gateway</span>
+        <span class="feed-live"><i aria-hidden="true"></i>example log<button type="button" class="feed-pause" id="feed-pause" aria-pressed="false">Pause</button></span>
+      </div>
+      <div class="feed-cols" aria-hidden="true"><span>Package</span><span>Score</span><span>Decision</span></div>
+      <ol class="feed-rows" id="feed">
+        <li><code translate="no" class="pkg">requests</code><span class="num">0.02</span><span class="tag tag-allow">allow</span></li>
+        <li class="is-sel"><code translate="no" class="pkg">flask-jwt-easyauth</code><span class="num">0.93</span><span class="tag tag-block">block</span>
+          <span class="why">Not on PyPI. Several models suggest this name.</span></li>
+        <li><code translate="no" class="pkg">numpy</code><span class="num">0.03</span><span class="tag tag-allow">allow</span></li>
+        <li><code translate="no" class="pkg">pandas-ai-utils</code><span class="num">0.61</span><span class="tag tag-warn">warn</span></li>
+        <li><code translate="no" class="pkg">fastapi</code><span class="num">0.04</span><span class="tag tag-allow">allow</span></li>
+        <li><code translate="no" class="pkg">reqeusts</code><span class="num">0.88</span><span class="tag tag-block">block</span></li>
+      </ol>
+      <figcaption class="feed-foot">Example names and scores. Warn at 0.50, block at 0.80.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- Problem: the attack in one sentence, then plain detail -->
+<section class="problem" id="problem" aria-labelledby="problem-title">
+  <p class="statement reveal">An AI <span class="chip-in cut" aria-hidden="true">pip</span> suggests a package that does not exist. An attacker <span class="chip-in chip-bad cut" aria-hidden="true">PyPI</span> claims the name. You install it.</p>
+
+  <div class="problem-grid">
+    <div class="problem-text">
+      <h2 id="problem-title" class="reveal">That is slopsquatting.</h2>
+      <p class="reveal">AI coding tools sometimes invent package names that sound right. You copy the install command and move on.</p>
+      <p class="reveal">Attackers watch for these names, register them on PyPI and hide malware inside. Models often repeat the same made up names, so the attacker knows which ones to claim.</p>
+      <p class="reveal">pip cannot tell a real package from a planted one. It installs what you ask for.</p>
+    </div>
+    <figure class="chat reveal" data-ui aria-label="Example of an AI assistant suggesting a package that does not exist">
+      <div class="chat-q">How do I add JWT login to my Flask app?</div>
+      <div class="chat-a">
+        <p>You can use <code translate="no">flask-jwt-easyauth</code>, which wraps token handling for you:</p>
+<pre><code translate="no">pip install flask-jwt-easyauth</code></pre>
+        <p>Then import <code translate="no">EasyAuth</code> and pass it your app.</p>
+      </div>
+      <figcaption class="chat-flag"><b>Not a real package.</b> Nothing by this name is on PyPI at the time of writing. Anyone could register it.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- How it works: tiles that grow along the request path -->
+<section class="how" id="how" aria-labelledby="how-title">
+  <h2 id="how-title" class="how-h reveal">One hop between pip and PyPI.</h2>
+  <ol class="grow">
+    <li class="step s1">
+      <div class="step-tile cut">
+        <div class="req" data-ui>
+          <span class="req-k">you run</span>
+          <code translate="no" class="req-v">pip install flask-jwt-easyauth</code>
+        </div>
+      </div>
+      <h3>You run pip</h3>
+      <p>The same command as always. Nothing new to learn.</p>
+    </li>
+    <li class="step s2">
+      <div class="step-tile cut">
+        <div class="req" data-ui>
+          <span class="req-k">pip asks</span>
+          <code translate="no" class="req-v">GET /simple/flask-jwt-easyauth/</code>
+          <span class="req-k">index</span>
+          <code translate="no" class="req-v">your PackGuard gateway</code>
+        </div>
+      </div>
+      <h3>pip asks PackGuard</h3>
+      <p>Its index URL points at the gateway, not at PyPI.</p>
+    </li>
+    <li class="step s3">
+      <div class="step-tile cut">
+        <div class="req" data-ui>
+          <span class="req-k">checks</span>
+          <span class="req-chk"><i class="d-bad" aria-hidden="true"></i>Core Guard</span>
+          <span class="req-chk"><i class="d-bad" aria-hidden="true"></i>AI Risk Prediction</span>
+          <span class="req-chk"><i class="d-warn" aria-hidden="true"></i>Provenance</span>
+          <span class="req-k">score</span>
+          <code translate="no" class="req-v">0.93</code>
+          <span class="req-s req-s-bad">block</span>
+        </div>
+      </div>
+      <h3>PackGuard decides</h3>
+      <p>Every layer adds evidence. The engine answers allow, warn or block.</p>
+    </li>
+    <li class="step s4">
+      <div class="step-tile cut">
+        <div class="req" data-ui>
+          <span class="req-k">response</span>
+          <code translate="no" class="req-v">403 Blocked by PackGuard</code>
+          <span class="req-k">PyPI</span>
+          <code translate="no" class="req-v">never contacted</code>
+          <span class="req-s">closed</span>
+        </div>
+      </div>
+      <h3>Only safe packages reach PyPI</h3>
+      <p>Allowed requests pass through. Blocked ones stop here with reasons.</p>
+    </li>
+  </ol>
+  <div class="setup">
+    <p>Point pip at the gateway once:</p>
+<pre class="code" data-ui><code translate="no">pip config set global.index-url https://&lt;your-gateway&gt;/simple</code></pre>
+    <p class="soft"><code translate="no">packguard.json</code> holds project policy and config only, such as thresholds and allow lists. The checking happens because pip routes through the gateway.</p>
+  </div>
+</section>
+
+<!-- Layers: a board the request passes through, left to right, top to bottom -->
+<section class="layers" id="layers" aria-labelledby="layers-title">
+  <div class="board" id="board">
+    <div class="tl tl-head cut">
+      <h2 id="layers-title">Five layers. One verdict.</h2>
+      <p>The request for <code translate="no">flask-jwt-easyauth</code> runs through each layer in turn. Example values.</p>
+      <button type="button" class="btn btn-ghost cut" id="replay">Run the Check Again</button>
+    </div>
+
+    <article class="tl tl-core cut" data-step="1">
+      <div class="zoom" data-ui>
+        <code translate="no" class="kv"><span class="k">exists_on_pypi</span> <span class="v v-bad">false</span></code>
+        <code translate="no" class="kv"><span class="k">typosquat_of</span> <span class="v">flask-jwt-extended</span></code>
+      </div>
+      <div class="cap">
+        <h3>Core Guard</h3>
+        <p>Checks the request against PyPI and known bad signals: does it exist, how old, who keeps it, how close to a popular name.</p>
+        <span class="state" data-result="flagged">waiting</span>
+      </div>
+    </article>
+
+    <article class="tl tl-ai cut" data-step="2">
+      <div class="zoom zoom-score" data-ui>
+        <span class="score-k">hallucination risk</span>
+        <span class="score-v">0.93</span>
+      </div>
+      <div class="cap">
+        <h3>AI Risk Prediction</h3>
+        <p>An XGBoost classifier trained on the Spracklen et al. dataset scores how likely the name is made up.</p>
+        <span class="state" data-result="0.93 risk">waiting</span>
+      </div>
+    </article>
+
+    <article class="tl tl-llm cut" data-step="3">
+      <div class="zoom zoom-keys" data-ui>
+        <span class="key"><span>Gemini</span><b>made up</b></span>
+        <span class="key"><span>Groq</span><b>made up</b></span>
+      </div>
+      <div class="cap">
+        <h3>Cross-model check</h3>
+        <p>Several LLMs are asked if the name looks hallucinated. Agreement is a signal.</p>
+        <span class="state" data-result="models agree">waiting</span>
+      </div>
+    </article>
+
+    <article class="tl tl-run cut" data-step="4">
+      <div class="zoom zoom-toggle" data-ui aria-hidden="true">
+        <span class="tg"><i></i></span>
+        <span class="tg-l">sandbox off</span>
+      </div>
+      <div class="cap">
+        <h3>Runtime Behavior Guard</h3>
+        <p>Only uncertain packages run in a sandbox. What it sees is evidence, not proof of malice.</p>
+        <span class="state" data-result="skipped, nothing to run">waiting</span>
+      </div>
+    </article>
+
+    <article class="tl tl-prov cut" data-step="5">
+      <div class="zoom zoom-tree" data-ui>
+        <span>source repo <b>none</b></span>
+        <span>releases <b>0</b></span>
+      </div>
+      <div class="cap">
+        <h3>Provenance</h3>
+        <p>Shows where a package and its dependencies come from.</p>
+        <span class="state" data-result="no history">waiting</span>
+      </div>
+    </article>
+
+    <article class="tl tl-out cut" data-step="6" aria-live="polite">
+      <div class="out-l">
+        <h3>Unified Decision Engine</h3>
+        <p>Combines every signal with your policy into one answer, with reasons you can read.</p>
+      </div>
+      <p class="verdict-word" id="verdict-word"><span class="vw-wait">waiting</span><span class="vw-done">block</span></p>
+    </article>
+  </div>
+</section>
+
+<!-- Demo: one control, blown up -->
+<section class="demo" id="demo" data-mode="fake" aria-labelledby="demo-title">
+  <div class="demo-top">
+    <h2 id="demo-title">One install, <span id="demo-word" aria-live="polite">blocked.</span></h2>
+    <p>Pick a package and watch pip go through the gateway. Simulated output.</p>
+  </div>
+
+  <div class="term" data-ui>
+    <div class="term-bar"><span translate="no">~/my-app</span></div>
+<pre class="term-out" id="term"><code translate="no"><span class="t-p">$</span> pip install flask-jwt-easyauth
+Looking in indexes: https://&lt;your-gateway&gt;/simple
+<span class="t-w">WARNING: 403 Client Error: Forbidden for url:</span>
+<span class="t-w">  https://&lt;your-gateway&gt;/simple/flask-jwt-easyauth/</span>
+<span class="t-e">ERROR: No matching distribution found for flask-jwt-easyauth</span>
+
+<span class="t-d">[packguard] package=flask-jwt-easyauth decision=block score=0.93</span></code></pre>
+  </div>
+
+  <div class="seg" data-ui role="radiogroup" aria-label="Package to install">
+    <button type="button" role="radio" class="seg-b" data-run="fake" aria-checked="true"><span class="seg-k">Fake Name</span><code class="seg-v" translate="no">flask-jwt-easyauth</code></button>
+    <button type="button" role="radio" class="seg-b" data-run="real" aria-checked="false"><span class="seg-k">Real Package</span><code class="seg-v" translate="no">requests</code></button>
+  </div>
+</section>
+
+<!-- Research -->
+<section class="research" id="research" aria-labelledby="research-title">
+  <div class="rtiles">
+    <div class="rt rt-lead cut">
+      <h2 id="research-title">Built on research.</h2>
+      <p>From <cite>We Have a Package for You!</cite> by Spracklen, Wijewickrama, Sakib, Maiti, Viswanath and Jadliwala, USENIX Security 2025.</p>
+    </div>
+    <div class="rt cut"><p class="big">576,000</p><p>code samples generated in Python and JavaScript</p></div>
+    <div class="rt cut"><p class="big">16</p><p>code generating LLMs tested</p></div>
+    <div class="rt cut"><p class="big">205,474</p><p>unique package names the models made up</p></div>
+    <div class="rt cut"><p class="big">5.2%</p><p>at least, average made up rate for commercial models</p></div>
+    <div class="rt cut"><p class="big">21.7%</p><p>the same rate for open source models</p></div>
+    <a class="rt rt-link cut" href="https://www.usenix.org/conference/usenixsecurity25/presentation/spracklen">
+      <span>Read the Paper at USENIX</span>
+      <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><path d="M10 30L30 10M14 10h16v16" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="square"/></svg>
+    </a>
+    <div class="rt rt-claim cut">
+      <p class="claim">We did not discover package hallucination. We turn that research, and the cross-model pattern it describes, into a security signal at install time.</p>
+      <p class="soft small">Figures from the paper’s abstract, <a href="https://arxiv.org/abs/2406.10279">arXiv 2406.10279</a>.</p>
+    </div>
+  </div>
+</section>
+
+<!-- Team: inset panel -->
+<section class="team" id="team" aria-labelledby="team-title">
+  <div class="panel">
+    <div class="panel-l">
+      <h2 id="team-title">Built by three students.</h2>
+      <div class="panel-shape cut" aria-hidden="true"></div>
+    </div>
+    <div class="panel-r">
+      <div class="pblock reveal">
+        <h3>Why we built it</h3>
+        <p>We use AI coding tools every day and kept seeing them suggest packages that are not real. A name that does not exist today can be registered tomorrow. We wanted something in the install path that says no first.</p>
+      </div>
+      <div class="pblock reveal">
+        <h3>Where it stands</h3>
+        <p>PackGuard is our Final Year Project and it is still being built. The first phase covers the gateway, Core Guard and a first AI risk model. The other layers come next.</p>
+      </div>
+      <ul class="names reveal">
+        <li><span>Arslan Asad Qazi</span><span class="soft">DevOps lead, gateway</span></li>
+        <li><span>Ammar Hussain</span><span class="soft">AI risk model</span></li>
+        <li><span>M Asad Ur Rehman Bin Usman</span><span class="soft">Core Guard checks</span></li>
+      </ul>
+      <a class="btn cut reveal" href="https://github.com/arsalqazi3/PackGuard">Read the Code</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="blocks" aria-hidden="true" translate="no">
+    <span style="--h:100%">P</span><span style="--h:78%">a</span><span style="--h:66%">c</span><span style="--h:88%">k</span><span style="--h:100%" class="b-acc">G</span><span style="--h:70%">u</span><span style="--h:62%">a</span><span style="--h:74%">r</span><span style="--h:92%">d</span>
+  </div>
+  <div class="foot-cols">
+    <nav aria-label="Footer">
+      <a href="#problem">Problem</a>
+      <a href="#how">How it works</a>
+      <a href="#layers">Layers</a>
+      <a href="#demo">Demo</a>
+      <a href="#research">Research</a>
+    </nav>
+    <div class="foot-contact">
+      <p>BS Computer Science, FAST-NUCES Karachi, class of 2027.</p>
+      <p><time id="clock">Karachi, PKT, UTC+5</time></p>
+    </div>
+  </div>
+  <div class="foot-last">
+    <p class="small soft">PackGuard is an FYP in active development. Not production software yet.</p>
+    <a class="btn btn-small cut" href="https://github.com/arsalqazi3/PackGuard">View on GitHub</a>
+  </div>
+</footer>
+
+<script src="main.js" defer></script>
+</body>
+</html>

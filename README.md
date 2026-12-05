@@ -66,7 +66,7 @@ The `/simple/` responses also carry `X-PackGuard-Decision` and `X-PackGuard-Scor
 
 The gateway loads the model from `risk/saved_models/packguard_xgboost.json`. Features are built from the gateway's signals by `risk/features/pipeline.py`, for both training and live scoring, so the two always match. `risk.model.score()` returns only a number and the gateway decides what it means, using the thresholds above.
 
-The saved model is a first version trained on generated names, so its numbers do not measure real attacks yet.
+The saved model was trained on a dataset built from real sources (PR #4). On the locked held-out set it reached F1 0.992 against 0.995 for the Core Guard baseline, so it does not beat the rules yet. Both evidence features were 0 in all training data, so the model makes no use of the hallucination evidence table; see `risk/EVALUATION.md`.
 
 To train again, which needs internet access and takes a while:
 

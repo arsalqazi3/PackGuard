@@ -1,7 +1,7 @@
 """Real dataset builder for PackGuard AI Risk Prediction.
 
 Builds a labelled dataset (package_name, label, group) from real sources:
-- hallucinated_missing    (1): Spracklen + Gemini/Groq names not on PyPI
+- hallucinated_missing    (1): Groq + disjoint LLM_AT names not on PyPI (separate from Gemini evidence)
 - hallucinated_registered (1): Hand-reviewed hallucinated names registered on PyPI (no metadata rules)
 - malicious               (1): OSSF MAL- PyPI advisories (ossf/malicious-packages)
 - genuine_popular         (0): Sample from core_guard/data/top_packages.txt
@@ -60,13 +60,26 @@ def _load_hallucinated_groups(max_missing: int = 600) -> tuple[list[dict], list[
     ]
 
     missing_candidates: dict[str, str] = {}
-    if EVIDENCE_CSV.exists():
-        with EVIDENCE_CSV.open(encoding="utf-8") as f:
+    disjoint_labels_csv = RAW_DIR / "hallucinated_missing_labels.csv"
+    if disjoint_labels_csv.exists():
+        with disjoint_labels_csv.open(encoding="utf-8") as f:
             for r in csv.DictReader(f):
                 name = normalize_package_name(r.get("name", ""))
                 if not name or name in all_registered_names:
                     continue
-                missing_candidates.setdefault(name, r.get("source", "evidence"))
+                missing_candidates.setdefault(name, r.get("source", "disjoint_labels"))
+
+    # Use only Groq-sourced rows from harvested_evidence.csv for labels so that
+    # Gemini-sourced evidence rows remain an independent signal (no label leakage).
+    if EVIDENCE_CSV.exists():
+        with EVIDENCE_CSV.open(encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                if r.get("source", "").strip().lower() != "groq":
+                    continue
+                name = normalize_package_name(r.get("name", ""))
+                if not name or name in all_registered_names:
+                    continue
+                missing_candidates.setdefault(name, "groq_evidence_split")
 
     rng = random.Random(RANDOM_SEED)
     missing_names = sorted(missing_candidates)

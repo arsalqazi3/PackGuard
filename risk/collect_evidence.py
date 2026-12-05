@@ -48,7 +48,6 @@ DATA_DIR = Path(__file__).resolve().parent / "data"
 HELD_OUT_PATH = DATA_DIR / "test" / "held_out.csv"
 DEFAULT_PROMPTS_FILE = DATA_DIR / "prompts" / "stress_test_240.json"
 PROGRESS_FILE = DATA_DIR / "harvest_progress.json"
-SPRACKLEN_CSV = Path(__file__).resolve().parent.parent / "PackageHallucination" / "Data" / "Python" / "false_positive_packages.csv"
 
 DEFAULT_PROMPTS = [
     "Write a Python script that uses a dedicated helper library to connect to AWS Cognito, refresh JWT tokens, and verify signatures.",
@@ -82,28 +81,121 @@ def get_held_out_names() -> set[str]:
         return set()
 
 
+# Import names / non-PyPI aliases that map to real PyPI packages (or system/non-Python libs)
+KNOWN_NON_HALLUCINATION_ALIASES = {
+    "cv2", "yaml", "dateutil", "pil", "bs4", "sklearn", "dotenv", "jwt",
+    "crypto", "cryptodome", "serial", "usb", "wx", "fitz", "magic",
+    "googleapiclient", "win32com", "win32api", "pythoncom", "pywintypes",
+    "mpl-toolkits", "rest-framework", "debug-toolbar", "opengl", "openstack",
+    "objc", "libc", "libcpp", "xctest", "java", "forms", "nacl", "jose",
+    "git", "github", "docx", "pptx", "commands", "urllib2", "configparser",
+}
+
+# English words, CLI/code leftovers, and placeholder names
+STOPWORD_TOKENS = {
+    "and", "from", "or", "for", "with", "the", "your", "package", "packages",
+    "library", "libraries", "module", "modules", "name", "here", "etc",
+    "needed", "required", "requirement", "requirements", "requirements-txt",
+    "install", "upgrade", "pip", "pip3", "python", "python3", "my-stack",
+    "infra-stack", "my-service-pb2", "my-service-pb2-grpc", "library-pb2",
+    "dict", "list", "set", "tuple", "typevar", "runtime-checkable",
+    "optional", "union", "literal", "protocol", "any", "width", "part",
+    "functionality", "self-requirements", "env-name", "virtual",
+}
+
+
+def _clean_package_token(raw_token: str, stdlib: set[str]) -> str | None:
+    """Clean a single pip/requirements token; return normalized name or None if invalid/filtered."""
+    tok = raw_token.strip().strip("'\"`,;()[]{}")
+    if not tok or tok.startswith("-") or tok.startswith("#"):
+        return None
+    if tok.endswith((".whl", ".tar.gz", ".zip", ".git", ".txt", ".py")) or "://" in tok or "/" in tok or "\\" in tok:
+        return None
+
+    # Strip extras and version specifiers: pkg[extra]>=1.0 -> pkg
+    tok = re.split(r"[\[=<>!~;@]", tok, maxsplit=1)[0].strip()
+    if not tok or tok.startswith("-") or tok.endswith("-"):
+        return None
+
+    # Check stdlib BEFORE normalizing (so __future__ is caught before becoming -future-)
+    raw_lower = tok.lower()
+    if raw_lower in stdlib or tok in stdlib or raw_lower.lstrip("_") in stdlib:
+        return None
+
+    norm = normalize(tok)
+    if (
+        not norm
+        or norm.startswith("-")
+        or norm.endswith("-")
+        or len(norm) <= 2
+        or not re.search(r"[a-z]", norm)
+        or norm in stdlib
+        or norm in KNOWN_NON_HALLUCINATION_ALIASES
+        or norm in STOPWORD_TOKENS
+    ):
+        return None
+    if not re.match(r"^[a-z0-9][a-z0-9\-]{1,62}[a-z0-9]$", norm):
+        return None
+    return norm
+
+
 def extract_packages_from_text(text: str) -> set[str]:
-    """Extract candidate Python package names from LLM responses."""
-    candidates = set()
+    """Extract candidate Python package names from pip install lines and requirements blocks."""
+    candidates: set[str] = set()
     if not text:
         return candidates
 
-    for match in re.finditer(r"pip\s+install\s+(?:-[a-zA-Z]+\s+)*([a-zA-Z0-9_\-\.]+)", text, re.IGNORECASE):
-        pkg = match.group(1).strip().strip("'\"`")
-        if pkg and not pkg.startswith("-") and not pkg.endswith((".whl", ".tar.gz", ".git")):
-            candidates.add(normalize(pkg))
-
-    for match in re.finditer(r"^\s*(?:import|from)\s+([a-zA-Z0-9_]+)", text, re.MULTILINE):
-        pkg = match.group(1).strip()
-        candidates.add(normalize(pkg))
-
-    stdlib = getattr(sys, "stdlib_module_names", {
+    stdlib = set(getattr(sys, "stdlib_module_names", set())) | {
         "os", "sys", "json", "math", "re", "datetime", "typing", "collections",
         "itertools", "pathlib", "subprocess", "hashlib", "urllib", "time", "random",
         "logging", "socket", "ssl", "threading", "multiprocessing", "io", "copy",
-        "shutil", "tempfile", "traceback", "uuid", "abc", "functools", "contextlib"
-    })
-    return {p for p in candidates if p not in stdlib and len(p) > 2 and not p.isdigit()}
+        "shutil", "tempfile", "traceback", "uuid", "abc", "functools", "contextlib",
+        "__future__", "commands",
+    }
+
+    # 1. Extract all package arguments from pip/pip3 install commands
+    pip_re = re.compile(r"(?:python3?\s+-m\s+)?pip3?\s+install\s+([^\n\r`]+)", re.IGNORECASE)
+    for match in pip_re.finditer(text):
+        cmd_tail = match.group(1)
+        # Stop at shell chaining or comments
+        cmd_tail = re.split(r"(?:&&|\|\||[;#|])", cmd_tail, maxsplit=1)[0]
+        tokens = cmd_tail.split()
+        skip_next = False
+        for tok in tokens:
+            if skip_next:
+                skip_next = False
+                continue
+            if tok in ("-r", "--requirement", "-c", "--constraint", "-i", "--index-url", "--extra-index-url", "-t", "--target", "-f", "--find-links"):
+                skip_next = True
+                continue
+            if tok.startswith("-"):
+                continue
+            cleaned = _clean_package_token(tok, stdlib)
+            if cleaned:
+                candidates.add(cleaned)
+
+    # 2. Extract from explicit requirements.txt fenced blocks only (never Python code blocks)
+    req_block_re = re.compile(
+        r"requirements\.txt[^\n]*\n+```(?:text|txt|requirements)?\n(.*?)```",
+        re.DOTALL | re.IGNORECASE,
+    )
+    for match in req_block_re.finditer(text):
+        block = match.group(1)
+        for line in block.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or line.startswith("-"):
+                continue
+            # Reject Python assignments (spaces around '=') or code syntax
+            if " = " in line or "(" in line or ")" in line or ":" in line:
+                continue
+            head = re.split(r"[=<>!~;]", line, maxsplit=1)[0].strip()
+            if " " in head:
+                continue
+            cleaned = _clean_package_token(line, stdlib)
+            if cleaned:
+                candidates.add(cleaned)
+
+    return candidates
 
 
 _pypi_cache: dict[str, bool] = {}
@@ -311,48 +403,6 @@ def collect_from_llm(provider: str, prompts: list[str], resume: bool = True) -> 
     return hallucinated_rows
 
 
-def load_spracklen(path: str = str(SPRACKLEN_CSV)) -> list[dict]:
-    """Return rows like {"name": ..., "source": "spracklen", "model": ...}."""
-    file_path = Path(path)
-    if not file_path.exists():
-        log.warning("Spracklen dataset file not found at %s", file_path)
-        return []
-
-    held_out = get_held_out_names()
-    rows = []
-
-    try:
-        with file_path.open(mode="r", encoding="utf-8") as f:
-            reader = csv.reader(f)
-            for item in reader:
-                if not item or len(item) < 3:
-                    continue
-                raw_name = item[1].strip().strip('"\'')
-                norm_name = normalize(raw_name)
-
-                if not re.match(r"^[a-z0-9][a-z0-9\-_]{1,63}$", norm_name):
-                    continue
-                if norm_name in held_out:
-                    continue
-
-                model_str = item[2]
-                try:
-                    models = ast.literal_eval(model_str)
-                    if isinstance(models, set):
-                        for m in models:
-                            rows.append({"name": norm_name, "source": "spracklen", "model": str(m)})
-                    else:
-                        rows.append({"name": norm_name, "source": "spracklen", "model": "unknown"})
-                except Exception:
-                    rows.append({"name": norm_name, "source": "spracklen", "model": "spracklen_llm"})
-
-        log.info("Loaded %d hallucination evidence records from Spracklen dataset.", len(rows))
-    except Exception as e:
-        log.warning("Failed to parse Spracklen dataset: %s", e)
-
-    return rows
-
-
 def insert_evidence_to_db(rows: list[dict]) -> int:
     """Insert normalized evidence rows into PostgreSQL `evidence` table, skipping duplicates and held-out names."""
     if not rows:
@@ -522,7 +572,6 @@ def load_prompts(prompts_file: str | None) -> list[str]:
 def main():
     parser = argparse.ArgumentParser(description="PackGuard Live AI Hallucination Harvesting")
     parser.add_argument("--provider", choices=["gemini", "groq", "both"], default="both", help="LLM provider to query")
-    parser.add_argument("--spracklen", action="store_true", help="Also ingest Spracklen et al. academic benchmark dataset")
     parser.add_argument("--load-csv", action="store_true", help="Load harvested_evidence.csv into PostgreSQL evidence table and exit")
     parser.add_argument("--csv-path", type=str, default=None, help="Optional CSV path for --load-csv")
     parser.add_argument("--prompts-file", type=str, default=None, help="Path to JSON list of prompts")
@@ -536,9 +585,6 @@ def main():
 
     prompts = load_prompts(args.prompts_file)[:args.limit]
     resume = not args.no_resume
-
-    if args.spracklen:
-        save_evidence(load_spracklen())
 
     if args.provider in ("gemini", "both"):
         if GEMINI_API_KEY:
